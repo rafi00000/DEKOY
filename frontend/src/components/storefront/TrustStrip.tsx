@@ -9,7 +9,7 @@ const PILLARS = [
   {
     icon: Banknote,
     title: "Cash on Delivery",
-    body: "Simple guest checkout with Cash on Delivery across Bangladesh.",
+    body: "Simple, seamless checkout with Cash on Delivery across Bangladesh.",
   },
   {
     icon: RefreshCw,

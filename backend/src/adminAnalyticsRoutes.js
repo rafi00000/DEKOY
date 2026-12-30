@@ -1,6 +1,6 @@
 const express = require("express");
-const { FinancialEntry, Order, Product } = require("./models");
-const { resolveDateRange, toDhakaDateKey } = require("./financeEngine");
+const { FinancialEntry, Order, Product, ReturnRequest } = require("./models");
+const { computeFinancialSummary, resolveDateRange, toDhakaDateKey } = require("./financeEngine");
 
 const router = express.Router();
 const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -28,33 +28,51 @@ router.get(
     });
 
     // Server-side MongoDB Aggregations
-    const [statusAgg, expenseAgg, ordersInRange, entriesInRange] = await Promise.all([
-      Order.aggregate([
-        { $match: { createdAt: { $gte: range.startUtc, $lte: range.endUtc } } },
-        { $group: { _id: "$status", count: { $sum: 1 } } },
-      ]),
-      FinancialEntry.aggregate([
-        {
-          $match: {
-            isDeleted: { $ne: true },
-            entryType: "operating_expense",
-            transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
+    const [statusAgg, expenseAgg, returnReasonAgg, ordersInRange, entriesInRange] =
+      await Promise.all([
+        Order.aggregate([
+          { $match: { createdAt: { $gte: range.startUtc, $lte: range.endUtc } } },
+          { $group: { _id: "$status", count: { $sum: 1 } } },
+        ]),
+        FinancialEntry.aggregate([
+          {
+            $match: {
+              isDeleted: { $ne: true },
+              entryType: "operating_expense",
+              transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
+            },
           },
-        },
-        { $group: { _id: "$category", amountMinor: { $sum: "$amountMinor" } } },
-        { $sort: { amountMinor: -1 } },
-      ]),
-      Order.find({ createdAt: { $gte: range.startUtc, $lte: range.endUtc } }).lean(),
-      FinancialEntry.find({
-        isDeleted: { $ne: true },
-        transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
-      }).lean(),
-    ]);
+          { $group: { _id: "$category", amountMinor: { $sum: "$amountMinor" } } },
+          { $sort: { amountMinor: -1 } },
+        ]),
+        ReturnRequest.aggregate([
+          { $match: { createdAt: { $gte: range.startUtc, $lte: range.endUtc } } },
+          { $group: { _id: "$reason", count: { $sum: 1 } } },
+          { $sort: { count: -1 } },
+          { $limit: 8 },
+        ]),
+        Order.find({ createdAt: { $gte: range.startUtc, $lte: range.endUtc } }).lean(),
+        FinancialEntry.find({
+          isDeleted: { $ne: true },
+          transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
+        }).lean(),
+      ]);
+
+    const lifecycleSummary = computeFinancialSummary(ordersInRange, entriesInRange);
 
     const dayMap = new Map();
     const ensure = (dk) => {
       if (!dayMap.has(dk)) {
-        dayMap.set(dk, { date: dk, revenueMinor: 0, cogsMinor: 0, incomeMinor: 0, expensesMinor: 0, orders: 0 });
+        dayMap.set(dk, {
+          date: dk,
+          revenueMinor: 0,
+          cogsMinor: 0,
+          incomeMinor: 0,
+          expensesMinor: 0,
+          orders: 0,
+          delivered: 0,
+          returned: 0,
+        });
       }
       return dayMap.get(dk);
     };
@@ -66,7 +84,13 @@ router.get(
       const dk = toDhakaDateKey(new Date(o.createdAt));
       const d = ensure(dk);
       d.orders += 1;
-      if (o.status === "delivered" || o.status === "returned") {
+      if (o.status === "delivered") d.delivered += 1;
+      if (o.status === "returned" || o.status === "partially_returned") d.returned += 1;
+      if (
+        o.status === "delivered" ||
+        o.status === "returned" ||
+        o.status === "partially_returned"
+      ) {
         const netRev = (o.subtotalMinor || 0) - (o.discountMinor || 0) - (o.refundMinor || 0) + (o.shippingMinor || 0);
         d.revenueMinor += netRev;
         d.incomeMinor += netRev;
@@ -115,6 +139,8 @@ router.get(
         income: Math.round(d.incomeMinor / 100),
         expenses: Math.round(d.expensesMinor / 100),
         orders: d.orders,
+        delivered: d.delivered,
+        returned: d.returned,
       }));
 
     const productList = Array.from(prodMap.values());
@@ -122,7 +148,9 @@ router.get(
     res.setHeader("Cache-Control", "no-store");
     res.json({
       range: { preset: range.preset, from: range.fromKey, to: range.toKey },
+      lifecycleSummary,
       dailySeries,
+      returnReasons: returnReasonAgg.map((r) => ({ reason: r._id || "Other", count: r.count })),
       expenseBreakdown: expenseAgg.map((r) => ({
         category: r._id,
         amount: Math.round(r.amountMinor / 100),

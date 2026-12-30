@@ -104,6 +104,8 @@ export function AdminProductsManager({
   const [lowStockThreshold, setLowStockThreshold] = useState("5");
   const [seoTitle, setSeoTitle] = useState("");
   const [seoDesc, setSeoDesc] = useState("");
+  const [tagsText, setTagsText] = useState("");
+  const [relatedProductIds, setRelatedProductIds] = useState<string[]>([]);
   const [isFeatured, setIsFeatured] = useState(false);
   const [isNewArrival, setIsNewArrival] = useState(true);
   const [isBestSeller, setIsBestSeller] = useState(false);
@@ -131,6 +133,8 @@ export function AdminProductsManager({
       setLowStockThreshold("5");
       setSeoTitle("");
       setSeoDesc("");
+      setTagsText("");
+      setRelatedProductIds([]);
       setIsFeatured(false);
       setIsNewArrival(true);
       setIsBestSeller(false);
@@ -162,6 +166,8 @@ export function AdminProductsManager({
       setLowStockThreshold(String(p.lowStockThreshold ?? 5));
       setSeoTitle(p.seo?.title ?? "");
       setSeoDesc(p.seo?.description ?? "");
+      setTagsText((p.tags ?? []).join(", "));
+      setRelatedProductIds(p.relatedProductIds ?? []);
       setIsFeatured(Boolean(p.isFeatured));
       setIsNewArrival(Boolean(p.isNewArrival));
       setIsBestSeller(Boolean(p.isBestSeller));
@@ -233,6 +239,11 @@ export function AdminProductsManager({
       description: description.trim() || shortDescription.trim() || name.trim(),
       images: cleanedImages,
       collectionSlugs: mergedCollections,
+      tags: tagsText
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean),
+      relatedProductIds,
       fabricAndCare: {
         composition: composition.trim() || undefined,
         fit: fit.trim() || undefined,
@@ -810,6 +821,101 @@ export function AdminProductsManager({
                 </Button>
               </div>
             ))}
+          </div>
+        </div>
+
+        {/* Tags & Manual Related Products ("You May Also Like") */}
+        <div className="space-y-4 rounded-2xl border border-line bg-ivory p-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="p-tags">Style Tags (comma-separated, improves recommendations)</Label>
+            <Input
+              id="p-tags"
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
+              placeholder="e.g. linen, relaxed, summer, bottle-green"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="p-related-add">Manual &ldquo;You May Also Like&rdquo; Products (Optional)</Label>
+            <select
+              id="p-related-add"
+              value=""
+              onChange={(e) => {
+                const id = e.target.value;
+                if (id && !relatedProductIds.includes(id)) {
+                  setRelatedProductIds([...relatedProductIds, id]);
+                }
+              }}
+              className="flex h-10 w-full rounded-[10px] border border-line-strong bg-surface px-3 text-xs"
+            >
+              <option value="">+ Add a recommended product...</option>
+              {products
+                .filter(
+                  (p) =>
+                    p.id !== (editing !== "new" ? editing?.id : "") &&
+                    !relatedProductIds.includes(p.id)
+                )
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.categoryName} · {formatMoney(p.priceMinor)})
+                  </option>
+                ))}
+            </select>
+
+            {relatedProductIds.length > 0 && (
+              <ul className="divide-y divide-line rounded-xl border border-line bg-surface text-xs">
+                {relatedProductIds.map((rid, idx) => {
+                  const found = products.find((p) => p.id === rid);
+                  return (
+                    <li key={rid} className="flex items-center justify-between px-3 py-2">
+                      <span className="font-medium text-charcoal">
+                        #{idx + 1} · {found?.name ?? rid}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const next = [...relatedProductIds];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            setRelatedProductIds(next);
+                          }}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={idx === relatedProductIds.length - 1}
+                          onClick={() => {
+                            const next = [...relatedProductIds];
+                            [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                            setRelatedProductIds(next);
+                          }}
+                        >
+                          ↓
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          onClick={() =>
+                            setRelatedProductIds(relatedProductIds.filter((x) => x !== rid))
+                          }
+                          className="text-destructive"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
 

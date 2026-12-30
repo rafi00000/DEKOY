@@ -20,8 +20,10 @@ const {
 } = require("./src/adminGrowthSettingsRoutes");
 const {
   Admin,
+  AuditLog,
   Category,
   Collection,
+  Counter,
   Coupon,
   HeroSettings,
   HeroSlide,
@@ -31,11 +33,34 @@ const {
   Product,
   SiteSettings,
 } = require("./src/models");
+const {
+  phoneMatchesOrder,
+  rankRecommendations,
+  sanitizeOrderForCustomer,
+  validateFulfillmentTransition,
+} = require("./src/orderLifecycleEngine");
+const { isMaintenanceModeActive } = require("./src/databaseResetService");
 
 const port = process.env.PORT || 5050;
 const app = express();
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "1mb" }));
+
+// Block concurrent store writes/checkouts while a database reset maintenance window is active
+app.use((req, res, next) => {
+  if (
+    isMaintenanceModeActive() &&
+    req.method !== "GET" &&
+    req.method !== "HEAD" &&
+    req.method !== "OPTIONS" &&
+    !req.path.startsWith("/admin/system/database/")
+  ) {
+    return res.status(503).json({
+      message: "Store maintenance is currently in progress. Please try again in a few seconds.",
+    });
+  }
+  next();
+});
 
 // ---------- CORS ----------
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
@@ -224,9 +249,10 @@ app.get(
     ]);
 
     const settings = rawSettings || {
+      layout: "split",
       isEnabled: true,
       autoplayEnabled: true,
-      autoplayIntervalMs: 6500,
+      autoplayIntervalMs: 8000,
       fallbackHeading: "Tailored for\nQuiet Presence.",
       fallbackSubtitle:
         "Contemporary hoodies, shirts, and polos crafted in breathable fabrics for everyday ease.",
@@ -237,21 +263,32 @@ app.get(
     res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=60");
     res.json({
       slides: settings.isEnabled ? rawSlides.map(toSlideDto) : [],
-      settings,
+      settings: { layout: "split", ...settings },
     });
   })
 );
 
-// ---------- Public Catalog (Never expose cost prices) ----------
+// ---------- Public Catalog (Never expose cost prices or internal warehouse thresholds) ----------
 function toPublicProduct(p) {
-  const { costPriceMinor: _ignoredCost, variants = [], ...rest } = p;
+  const {
+    costPriceMinor: _ignoredCost,
+    lowStockThreshold: _ignoredThreshold,
+    variants = [],
+    ...rest
+  } = p;
   void _ignoredCost;
+  void _ignoredThreshold;
   return {
     ...rest,
     id: p._id.toString(),
     variants: variants.map((v) => {
-      const { costPriceMinor: _vCost, ...vRest } = v;
+      const {
+        costPriceMinor: _vCost,
+        reservedStock: _vReserved,
+        ...vRest
+      } = v;
       void _vCost;
+      void _vReserved;
       return vRest;
     }),
   };
@@ -266,6 +303,28 @@ app.get(
       .lean();
     res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
     res.json(list.map(toPublicProduct));
+  })
+);
+
+app.get(
+  "/products/:slug/recommendations",
+  requireDb,
+  route(async (req, res) => {
+    const current = await Product.findOne({
+      slug: req.params.slug,
+      status: "active",
+      deletedAt: null,
+    }).lean();
+    if (!current) return res.json([]);
+    const candidates = await Product.find({
+      status: "active",
+      deletedAt: null,
+      _id: { $ne: current._id },
+    }).lean();
+    const limit = Math.min(8, Math.max(4, Number(req.query.limit) || 8));
+    const ranked = rankRecommendations(current, candidates, limit);
+    res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
+    res.json(ranked.map(toPublicProduct));
   })
 );
 
@@ -303,22 +362,37 @@ app.get(
   })
 );
 
+const DEFAULT_DELIVERY_ZONES = [
+  { name: "Inside Dhaka", feeMinor: 8000, estimatedDays: "1-2 days", isActive: true },
+  { name: "Outside Dhaka", feeMinor: 15000, estimatedDays: "3-5 days", isActive: true },
+];
+
+function getEffectiveDeliveryZones(siteSettings) {
+  const configured = Array.isArray(siteSettings?.deliveryZones)
+    ? siteSettings.deliveryZones.filter((z) => z && z.name && z.isActive !== false)
+    : [];
+  return configured.length > 0 ? configured : DEFAULT_DELIVERY_ZONES;
+}
+
 app.get(
   "/settings",
   requireDb,
   route(async (_req, res) => {
     const doc = await SiteSettings.findOne({ key: "default" }).lean();
-    res.json(
-      doc || {
-        announcementEnabled: true,
-        announcementText: "Cash on Delivery across Bangladesh — New Menswear Drop Live",
-        announcementUrl: "/collections/new-arrivals",
-        supportPhone: "01799-093453",
-        supportEmail: "dekoybd@gmail.com",
-        facebookUrl: "https://www.facebook.com/DekoyBD",
-        supportEnabled: true,
-      }
-    );
+    const base = doc || {
+      announcementEnabled: true,
+      announcementText: "Cash on Delivery across Bangladesh — New Menswear Drop Live",
+      announcementUrl: "/collections/new-arrivals",
+      supportPhone: "01799-093453",
+      supportEmail: "dekoybd@gmail.com",
+      facebookUrl: "https://www.facebook.com/DekoyBD",
+      supportEnabled: true,
+    };
+    res.json({
+      ...base,
+      deliveryZones: getEffectiveDeliveryZones(base),
+      freeDeliveryThresholdMinor: Number(base.freeDeliveryThresholdMinor || 0),
+    });
   })
 );
 
@@ -337,18 +411,51 @@ app.post(
   })
 );
 
-// ---------- Guest COD Checkout ----------
+// ---------- Checkout (Server-Validated COD & Atomic Stock Reservation) ----------
 const checkoutSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
-  phone: z.string().trim().regex(/^[+\d][\d\s-]{7,18}$/),
+  phone: z.string().trim().regex(/^(?:\+?88)?01[3-9]\d{8}$|^[+\d][\d\s-]{7,18}$/),
+  altPhone: z.string().trim().max(24).optional().default(""),
+  district: z.string().trim().max(80).optional().default(""),
+  area: z.string().trim().max(100).optional().default(""),
   addressLine1: z.string().trim().min(5).max(240),
   city: z.string().trim().min(2).max(80),
+  deliveryZoneName: z.string().trim().max(80).optional().default(""),
+  deliveryMethod: z.string().trim().max(40).optional().default("standard_cod"),
   deliveryNote: z.string().trim().max(240).optional().default(""),
   discountCode: z.string().trim().max(40).optional().default(""),
   paymentMethod: z.enum(["cod"]).default("cod"),
   idempotencyKey: z.string().min(8).max(128),
-  items: z.array(z.object({ productId: z.string().min(1), sku: z.string().min(1), quantity: z.number().int().min(1).max(20) })).min(1),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        sku: z.string().min(1),
+        quantity: z.number().int().min(1).max(20),
+      })
+    )
+    .min(1),
 });
+
+async function nextSequence(key, startAt = 10001) {
+  const existing = await Counter.findOneAndUpdate(
+    { key },
+    { $inc: { seq: 1 } },
+    { new: true }
+  );
+  if (existing) return existing.seq;
+  try {
+    const created = await Counter.create({ key, seq: startAt });
+    return created.seq;
+  } catch {
+    const retry = await Counter.findOneAndUpdate(
+      { key },
+      { $inc: { seq: 1 } },
+      { new: true }
+    );
+    return retry.seq;
+  }
+}
 
 app.post(
   "/checkout",
@@ -359,31 +466,60 @@ app.post(
     }
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ message: "Invalid checkout data", errors: parsed.error.flatten().fieldErrors });
+      return res
+        .status(400)
+        .json({ message: "Please check your contact and delivery details.", errors: parsed.error.flatten().fieldErrors });
     }
     const data = parsed.data;
     const existing = await Order.findOne({ idempotencyKey: data.idempotencyKey }).lean();
-    if (existing) return res.status(201).json(existing);
+    if (existing) return res.status(201).json(sanitizeOrderForCustomer(existing));
 
-    const decremented = [];
+    const reserved = [];
     const snapshots = [];
     let subtotalMinor = 0;
 
     try {
       for (const line of data.items) {
-        const product = await Product.findOne({ _id: line.productId, status: "active" });
-        if (!product) return res.status(400).json({ message: "Product unavailable" });
+        const product = await Product.findOne({
+          _id: line.productId,
+          status: "active",
+          deletedAt: null,
+        });
+        if (!product) {
+          throw Object.assign(new Error("One or more products are no longer available."), { status: 400 });
+        }
         const variant = product.variants.find((v) => v.sku === line.sku);
-        if (!variant) return res.status(400).json({ message: `Variant ${line.sku} not found` });
+        if (!variant) {
+          throw Object.assign(new Error(`Selected option (${line.sku}) is unavailable.`), { status: 400 });
+        }
 
+        const prevStock = variant.stock || 0;
+        // Atomic stock reservation: deduct from available stock, add to reservedStock
         const upd = await Product.updateOne(
-          { _id: product._id, variants: { $elemMatch: { sku: line.sku, stock: { $gte: line.quantity } } } },
-          { $inc: { "variants.$.stock": -line.quantity } }
+          {
+            _id: product._id,
+            variants: { $elemMatch: { sku: line.sku, stock: { $gte: line.quantity } } },
+          },
+          {
+            $inc: {
+              "variants.$.stock": -line.quantity,
+              "variants.$.reservedStock": line.quantity,
+            },
+          }
         );
         if (upd.modifiedCount !== 1) {
-          throw Object.assign(new Error(`${product.name} (${variant.size}) is out of stock`), { status: 409 });
+          throw Object.assign(
+            new Error(`${product.name} (${variant.color} · ${variant.size}) does not have enough stock.`),
+            { status: 409 }
+          );
         }
-        decremented.push({ productId: product._id.toString(), sku: line.sku, quantity: line.quantity });
+        reserved.push({
+          productId: product._id.toString(),
+          sku: line.sku,
+          quantity: line.quantity,
+          prevStock,
+          newStock: Math.max(0, prevStock - line.quantity),
+        });
 
         const unitCostMinor = variant.costPriceMinor ?? product.costPriceMinor ?? 0;
         const unitPriceMinor = variant.priceOverrideMinor ?? product.priceMinor;
@@ -410,7 +546,7 @@ app.post(
         });
       }
 
-      // Server-side coupon discount validation & pro-rata line allocation
+      // Server-side coupon validation & pro-rata line allocation
       let appliedCode = null;
       let discountMinor = 0;
       if (data.discountCode) {
@@ -419,7 +555,6 @@ app.post(
         if (evalRes.valid && evalRes.discountMinor > 0) {
           appliedCode = evalRes.code;
           discountMinor = evalRes.discountMinor;
-          // Allocate pro-rata discount across snapshots for accurate product profitability
           let remaining = discountMinor;
           snapshots.forEach((snap, idx) => {
             const share =
@@ -433,71 +568,162 @@ app.post(
         }
       }
 
-      const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-      const orderNumber = `DKY-${datePart}-${crypto.randomInt(1000, 9999)}`;
+      // Server-side configurable delivery charge lookup from SiteSettings (with canonical fallback for legacy docs)
+      const siteSettings = await SiteSettings.findOne({ key: "default" }).lean();
+      const activeZones = getEffectiveDeliveryZones(siteSettings);
+      const matchedZone =
+        activeZones.find(
+          (z) =>
+            data.deliveryZoneName &&
+            z.name.toLowerCase() === data.deliveryZoneName.toLowerCase()
+        ) ||
+        activeZones.find((z) =>
+          (data.district || data.city).toLowerCase().includes("dhaka")
+            ? z.name.toLowerCase().includes("inside dhaka")
+            : z.name.toLowerCase().includes("outside dhaka")
+        ) ||
+        activeZones[0] ||
+        null;
+
+      const freeThreshold = Number(siteSettings?.freeDeliveryThresholdMinor || 0);
+      const netMerchandise = Math.max(0, subtotalMinor - discountMinor);
+      let shippingMinor = matchedZone ? Number(matchedZone.feeMinor || 0) : 0;
+      if (freeThreshold > 0 && netMerchandise >= freeThreshold) {
+        shippingMinor = 0;
+      }
+
+      const seq = await nextSequence("order_seq", 10001);
+      const orderNumber = `DK-${seq}`;
+      const trackingToken = crypto.randomBytes(16).toString("hex");
+      const totalMinor = Math.max(0, netMerchandise + shippingMinor);
+
       const created = await Order.create({
         orderNumber,
+        trackingToken,
         idempotencyKey: data.idempotencyKey,
-        isMockOrder: true,
+        isMockOrder: false,
         status: "pending",
         paymentMethod: "cod",
         paymentStatus: "unpaid",
-        currency: "BDT",
+        settlementStatus: "not_applicable",
+        returnStatus: "none",
+        reservationState: "reserved",
+        currency: siteSettings?.currencyCode || "BDT",
         customer: {
           fullName: data.fullName,
           phone: data.phone,
+          altPhone: data.altPhone || "",
+          district: data.district || data.city,
+          area: data.area || "",
           addressLine1: data.addressLine1,
           city: data.city,
           deliveryNote: data.deliveryNote,
         },
+        deliveryZoneName: matchedZone?.name || data.deliveryZoneName || "",
+        deliveryMethod: data.deliveryMethod || "standard_cod",
         items: snapshots,
         subtotalMinor,
         discountCode: appliedCode,
         discountMinor,
-        shippingMinor: 0,
+        shippingMinor,
         taxMinor: 0,
         refundMinor: 0,
-        totalMinor: Math.max(0, subtotalMinor - discountMinor),
+        totalMinor,
         statusHistory: [
           {
+            previousStatus: "",
             status: "pending",
             paymentStatus: "unpaid",
-            note: "Order placed via storefront guest checkout",
-            actorEmail: "guest",
+            settlementStatus: "not_applicable",
+            returnStatus: "none",
+            note: "Order placed via checkout",
+            customerNote: "Your order has been received and is awaiting confirmation.",
+            source: "customer",
+            actorEmail: "customer",
           },
         ],
       });
 
-      // Record stock movements for audit trail
+      // Record stock reservation movements with real previous/new available stock
       await InventoryMovement.insertMany(
-        snapshots.map((item) => ({
+        snapshots.map((item, idx) => ({
           productId: item.productId,
           productName: item.productName,
           sku: item.sku,
           size: item.size,
           color: item.color,
-          type: "sale",
+          type: "reserve",
           quantityDelta: -item.quantity,
           unitCostMinor: item.unitCostMinor,
-          previousStock: 0,
-          newStock: 0,
+          previousStock: reserved[idx]?.prevStock ?? 0,
+          newStock: reserved[idx]?.newStock ?? 0,
           orderId: created._id,
           orderNumber: created.orderNumber,
-          note: "Order checkout stock deduction",
-          actorEmail: "guest",
+          note: "Reserved on order placement",
+          actorEmail: "customer",
         }))
       ).catch(() => {});
 
-      res.status(201).json(created);
+      res.status(201).json(sanitizeOrderForCustomer(created.toObject()));
     } catch (err) {
-      for (const item of decremented) {
+      for (const item of reserved) {
         await Product.updateOne(
           { _id: item.productId, "variants.sku": item.sku },
-          { $inc: { "variants.$.stock": item.quantity } }
+          {
+            $inc: {
+              "variants.$.stock": item.quantity,
+              "variants.$.reservedStock": -item.quantity,
+            },
+          }
         ).catch(() => {});
       }
-      res.status(err.status || 500).json({ message: err.message || "Checkout failed" });
+      res.status(err.status || 500).json({ message: err.message || "Could not place order" });
     }
+  })
+);
+
+// ---------- Secure Public Order Tracking & Lookup ----------
+app.get(
+  "/track",
+  requireDb,
+  route(async (req, res) => {
+    if (!rateLimit(`track:${req.ip}`, 30, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: "Too many tracking requests. Please wait a moment." });
+    }
+    const token = String(req.query.token || "").trim();
+    const orderNumber = String(req.query.orderNumber || "").trim().toUpperCase();
+    const phone = String(req.query.phone || "").trim();
+
+    let order = null;
+    if (token && /^[a-f0-9]{24,64}$/i.test(token)) {
+      order = await Order.findOne({ trackingToken: token }).lean();
+      if (!order) return res.status(404).json({ message: "Order not found for this tracking link." });
+      res.setHeader("Cache-Control", "no-store");
+      return res.json(sanitizeOrderForCustomer(order));
+    }
+
+    if (!orderNumber || !phone) {
+      return res.status(400).json({
+        message: "Provide a valid tracking link, or both Order ID and Mobile Number.",
+      });
+    }
+
+    order = await Order.findOne({ orderNumber }).lean();
+    if (!order) {
+      return res.status(404).json({ message: "No matching order found. Please check your Order ID and mobile number." });
+    }
+
+    const verified =
+      phoneMatchesOrder(phone, order.customer?.phone) ||
+      phoneMatchesOrder(phone, order.customer?.altPhone);
+    if (!verified) {
+      return res.status(403).json({
+        message: "No matching order found. Please check your Order ID and mobile number.",
+      });
+    }
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json(sanitizeOrderForCustomer(order));
   })
 );
 
@@ -505,9 +731,131 @@ app.get(
   "/orders/:orderNumber",
   requireDb,
   route(async (req, res) => {
-    const order = await Order.findOne({ orderNumber: req.params.orderNumber }).lean();
+    if (!rateLimit(`order-lookup:${req.ip}`, 30, 10 * 60 * 1000)) {
+      return res.status(429).json({ message: "Too many requests" });
+    }
+    const token = String(req.query.token || "").trim();
+    const phone = String(req.query.phone || "").trim();
+    const order = await Order.findOne({
+      orderNumber: String(req.params.orderNumber || "").trim(),
+    }).lean();
     if (!order) return res.status(404).json({ message: "Order not found" });
-    res.json(order);
+
+    // Require cryptographic token or matching phone so predictable order IDs never expose PII
+    const tokenOk = Boolean(token && order.trackingToken && token === order.trackingToken);
+    const phoneOk = Boolean(
+      phone &&
+        (phoneMatchesOrder(phone, order.customer?.phone) ||
+          phoneMatchesOrder(phone, order.customer?.altPhone))
+    );
+    if (!tokenOk && !phoneOk) {
+      return res.status(403).json({
+        message: "Verification required. Use your tracking link or verify with your mobile number.",
+      });
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json(sanitizeOrderForCustomer(order));
+  })
+);
+
+// ---------- Provider-Independent Courier Webhook (Pathao / Steadfast / RedX) ----------
+app.post(
+  "/webhooks/courier/:provider",
+  requireDb,
+  route(async (req, res) => {
+    const provider = String(req.params.provider || "").toLowerCase();
+    const allowedProviders = new Set(["pathao", "steadfast", "redx"]);
+    if (!allowedProviders.has(provider)) {
+      return res.status(400).json({ message: "Unsupported courier provider" });
+    }
+
+    const webhookSecret = process.env.COURIER_WEBHOOK_SECRET || "";
+    if (!webhookSecret) {
+      return res.status(503).json({
+        message: "Courier webhook integration is not configured (COURIER_WEBHOOK_SECRET missing).",
+      });
+    }
+
+    const providedSig = String(
+      req.headers["x-courier-signature"] || req.headers["x-webhook-secret"] || ""
+    );
+    const expectedHmac = crypto
+      .createHmac("sha256", webhookSecret)
+      .update(JSON.stringify(req.body || {}))
+      .digest("hex");
+    if (providedSig !== webhookSecret && providedSig !== expectedHmac) {
+      return res.status(401).json({ message: "Invalid webhook signature" });
+    }
+
+    const { eventId, consignmentId, orderNumber, status: incomingStatus, note = "" } =
+      req.body || {};
+    if (!eventId || (!consignmentId && !orderNumber) || !incomingStatus) {
+      return res.status(400).json({ message: "Missing required webhook fields" });
+    }
+
+    const query = consignmentId
+      ? { "courier.consignmentId": String(consignmentId) }
+      : { orderNumber: String(orderNumber) };
+    const order = await Order.findOne(query);
+    if (!order) return res.status(404).json({ message: "Order not found" });
+
+    // Idempotent duplicate webhook guard
+    if ((order.courier?.webhookEventIds || []).includes(String(eventId))) {
+      return res.json({ ok: true, duplicate: true });
+    }
+
+    const statusMap = {
+      picked_up: "shipped",
+      in_transit: "shipped",
+      out_for_delivery: "out_for_delivery",
+      delivered: "delivered",
+      delivery_failed: "delivery_failed",
+      return_in_transit: "returning_to_origin",
+      returned_to_merchant: "returned_to_origin",
+    };
+    const mappedStatus = statusMap[String(incomingStatus).toLowerCase()];
+    if (!mappedStatus) {
+      return res.status(400).json({ message: `Unrecognized courier status "${incomingStatus}"` });
+    }
+
+    const check = validateFulfillmentTransition(order.status, mappedStatus);
+    if (!check.valid) {
+      return res.status(409).json({
+        message: `Out-of-order courier event ignored: ${check.message}`,
+        ignored: true,
+      });
+    }
+
+    const prevStatus = order.status;
+    order.status = mappedStatus;
+    order.courier.lastSyncSource = `webhook:${provider}`;
+    order.courier.webhookEventIds.push(String(eventId));
+    if (mappedStatus === "delivered") {
+      if (!order.deliveredAt) order.deliveredAt = new Date();
+      if (order.settlementStatus === "not_applicable") order.settlementStatus = "pending";
+    }
+    order.statusHistory.push({
+      previousStatus: prevStatus,
+      status: mappedStatus,
+      paymentStatus: order.paymentStatus,
+      settlementStatus: order.settlementStatus,
+      returnStatus: order.returnStatus,
+      note: note || `Courier webhook (${provider}): ${incomingStatus}`,
+      customerNote: `Shipment update from ${provider.toUpperCase()}`,
+      source: "courier",
+      actorEmail: `webhook:${provider}`,
+    });
+    await order.save();
+
+    await AuditLog.create({
+      entityType: "order",
+      entityId: order._id.toString(),
+      action: "courier_webhook",
+      actorEmail: `webhook:${provider}`,
+      summary: `${order.orderNumber}: ${prevStatus} -> ${mappedStatus} via ${provider} (${eventId})`,
+    }).catch(() => {});
+
+    res.json({ ok: true, orderNumber: order.orderNumber, status: order.status });
   })
 );
 
@@ -667,6 +1015,7 @@ app.patch(
   requireDb,
   route(async (req, res) => {
     const schema = z.object({
+      layout: z.enum(["split", "full"]).optional().default("split"),
       isEnabled: z.boolean(),
       autoplayEnabled: z.boolean(),
       autoplayIntervalMs: z.number().int().min(4000).max(12000),

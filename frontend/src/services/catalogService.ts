@@ -25,6 +25,7 @@ export function revalidateCatalogCache() {
   revalidatePath("/");
   revalidatePath("/shop");
   revalidatePath("/collections");
+  revalidatePath("/checkout");
 }
 
 async function fetchCatalogFromSource() {
@@ -46,17 +47,16 @@ async function fetchCatalogFromSource() {
           setRes.ok ? (setRes.json() as Promise<SiteSettingsDTO>) : Promise.resolve(FALLBACK_SITE_SETTINGS),
         ]);
 
-        if (rawProds.length > 0 || rawCats.length > 0) {
-          return {
-            categories: rawCats.map((c) => ({
-              ...c,
-              productCount: rawProds.filter((p) => p.categorySlug === c.slug).length,
-            })),
-            collections: rawCols,
-            products: rawProds,
-            settings: { ...FALLBACK_SITE_SETTINGS, ...rawSettings },
-          };
-        }
+        // Live backend responded cleanly: return actual MongoDB state (including empty store after reset)
+        return {
+          categories: rawCats.map((c) => ({
+            ...c,
+            productCount: rawProds.filter((p) => p.categorySlug === c.slug).length,
+          })),
+          collections: rawCols,
+          products: rawProds,
+          settings: { ...FALLBACK_SITE_SETTINGS, ...rawSettings },
+        };
       }
     } catch {
       // Backend unreachable locally -> fall back cleanly

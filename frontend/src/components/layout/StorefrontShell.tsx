@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
+import { StoreEpochGuard } from "@/components/layout/StoreEpochGuard";
 import { CartDrawer } from "@/features/cart/CartDrawer";
 import type { CategoryDTO, SiteSettingsDTO } from "@/types/storefront";
 
@@ -16,6 +17,7 @@ export function StorefrontShell({
 }) {
   return (
     <>
+      <StoreEpochGuard storeEpoch={settings.storeEpoch ?? 1} />
       <AnnouncementBar
         enabled={settings.announcementEnabled}
         text={settings.announcementText}

@@ -127,6 +127,11 @@ export function Footer({
                 </Link>
               </li>
               <li>
+                <Link href="/track" className={colLink}>
+                  Track Order
+                </Link>
+              </li>
+              <li>
                 <Link href="/shipping-returns" className={colLink}>
                   Shipping & Returns
                 </Link>

@@ -52,9 +52,10 @@ HeroSlideSchema.index({ startsAt: 1, endsAt: 1 });
 const HeroSettingsSchema = new Schema(
   {
     key: { type: String, required: true, unique: true, default: "default" },
+    layout: { type: String, enum: ["split", "full"], default: "split" },
     isEnabled: { type: Boolean, default: true },
     autoplayEnabled: { type: Boolean, default: true },
-    autoplayIntervalMs: { type: Number, min: 4000, max: 12000, default: 6500 },
+    autoplayIntervalMs: { type: Number, min: 4000, max: 12000, default: 8000 },
     fallbackHeading: { type: String, default: "Tailored for\nQuiet Presence." },
     fallbackSubtitle: {
       type: String,
@@ -107,6 +108,8 @@ const ProductSchema = new Schema(
     categorySlug: { type: String, required: true, lowercase: true, trim: true },
     categoryName: { type: String, required: true, trim: true },
     collectionSlugs: { type: [String], default: [] },
+    tags: { type: [String], default: [] },
+    relatedProductIds: { type: [String], default: [] },
     variants: { type: [VariantSchema], default: [] },
     sizeGuideKey: { type: String, default: "tops" },
     lowStockThreshold: { type: Number, default: 5, min: 0 },
@@ -180,11 +183,22 @@ const OrderItemSnapshotSchema = new Schema(
   { _id: false }
 );
 
+const CounterSchema = new Schema({
+  key: { type: String, required: true, unique: true },
+  seq: { type: Number, required: true, default: 10000 },
+});
+
 const OrderStatusHistorySchema = new Schema(
   {
+    previousStatus: { type: String, default: "" },
     status: { type: String, required: true },
     paymentStatus: { type: String, default: "" },
+    settlementStatus: { type: String, default: "" },
+    returnStatus: { type: String, default: "" },
     note: { type: String, default: "" },
+    customerNote: { type: String, default: "" },
+    reason: { type: String, default: "" },
+    source: { type: String, enum: ["customer", "admin", "courier", "system"], default: "admin" },
     actorEmail: { type: String, default: "system" },
     changedAt: { type: Date, default: Date.now },
   },
@@ -194,27 +208,70 @@ const OrderStatusHistorySchema = new Schema(
 const OrderSchema = new Schema(
   {
     orderNumber: { type: String, required: true, unique: true },
+    trackingToken: { type: String, default: undefined },
     idempotencyKey: { type: String, required: true, unique: true },
-    isMockOrder: { type: Boolean, default: true },
+    isMockOrder: { type: Boolean, default: false },
     status: {
       type: String,
-      enum: ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled", "returned"],
+      enum: [
+        "pending",
+        "confirmed",
+        "processing",
+        "shipped",
+        "out_for_delivery",
+        "delivered",
+        "delivery_failed",
+        "returning_to_origin",
+        "returned_to_origin",
+        "cancelled",
+        "partially_returned",
+        "returned",
+      ],
       default: "pending",
     },
     paymentMethod: { type: String, required: true, default: "cod" },
     paymentStatus: {
       type: String,
-      enum: ["unpaid", "paid", "refunded", "partially_refunded", "mock_pending"],
+      enum: ["unpaid", "partially_paid", "paid", "partially_refunded", "refunded", "mock_pending"],
       default: "unpaid",
+    },
+    settlementStatus: {
+      type: String,
+      enum: ["not_applicable", "pending", "partially_settled", "settled"],
+      default: "not_applicable",
+    },
+    returnStatus: {
+      type: String,
+      enum: [
+        "none",
+        "requested",
+        "approved",
+        "rejected",
+        "in_transit",
+        "received",
+        "under_inspection",
+        "completed",
+      ],
+      default: "none",
+    },
+    reservationState: {
+      type: String,
+      enum: ["reserved", "dispatched", "released"],
+      default: "reserved",
     },
     currency: { type: String, required: true, default: "BDT" },
     customer: {
       fullName: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true },
+      altPhone: { type: String, default: "", trim: true },
+      district: { type: String, default: "", trim: true },
+      area: { type: String, default: "", trim: true },
       addressLine1: { type: String, required: true, trim: true },
       city: { type: String, required: true, trim: true },
       deliveryNote: { type: String, default: "", trim: true },
     },
+    deliveryZoneName: { type: String, default: "", trim: true },
+    deliveryMethod: { type: String, default: "standard_cod", trim: true },
     notes: { type: String, default: "", trim: true },
     items: { type: [OrderItemSnapshotSchema], required: true },
     subtotalMinor: { type: Number, required: true, min: 0 },
@@ -225,14 +282,166 @@ const OrderSchema = new Schema(
     refundMinor: { type: Number, default: 0, min: 0 },
     totalMinor: { type: Number, required: true, min: 0 },
     stockRestored: { type: Boolean, default: false },
+    confirmedAt: { type: Date, default: null },
+    confirmedBy: { type: String, default: "" },
     deliveredAt: { type: Date, default: null },
+    courier: {
+      provider: { type: String, default: "", trim: true },
+      consignmentId: { type: String, default: "", trim: true },
+      trackingNumber: { type: String, default: "", trim: true },
+      trackingUrl: { type: String, default: "", trim: true },
+      shippedAt: { type: Date, default: null },
+      expectedDeliveryDate: { type: Date, default: null },
+      forwardChargeMinor: { type: Number, default: 0, min: 0 },
+      returnChargeMinor: { type: Number, default: 0, min: 0 },
+      lastSyncSource: { type: String, default: "manual" },
+      webhookEventIds: { type: [String], default: [] },
+    },
+    paymentCollectedMinor: { type: Number, default: 0, min: 0 },
+    paymentCollectedAt: { type: Date, default: null },
+    paymentReference: { type: String, default: "", trim: true },
+    paymentHistory: {
+      type: [
+        {
+          amountMinor: Number,
+          method: String,
+          reference: String,
+          note: String,
+          recordedBy: String,
+          recordedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+    settledMinor: { type: Number, default: 0, min: 0 },
+    courierDeductionsMinor: { type: Number, default: 0, min: 0 },
+    settlements: {
+      type: [
+        {
+          batchReference: String,
+          amountReceivedMinor: Number,
+          courierChargeMinor: Number,
+          codServiceChargeMinor: Number,
+          otherDeductionMinor: Number,
+          note: String,
+          settledAt: { type: Date, default: Date.now },
+          recordedBy: String,
+        },
+      ],
+      default: [],
+    },
+    cancellation: {
+      reason: { type: String, default: "" },
+      cancelledAt: { type: Date, default: null },
+      cancelledBy: { type: String, default: "" },
+      stageAtCancellation: { type: String, default: "" },
+      expenseMinor: { type: Number, default: 0, min: 0 },
+    },
+    failedDelivery: {
+      reason: { type: String, default: "" },
+      failedAt: { type: Date, default: null },
+      attempts: { type: Number, default: 0, min: 0 },
+      rtoStatus: { type: String, default: "" },
+      receivedAt: { type: Date, default: null },
+      inspectedAt: { type: Date, default: null },
+    },
+    refunds: {
+      type: [
+        {
+          amountMinor: Number,
+          method: String,
+          reference: String,
+          reason: String,
+          status: { type: String, default: "completed" },
+          refundedAt: { type: Date, default: Date.now },
+          recordedBy: String,
+        },
+      ],
+      default: [],
+    },
     statusHistory: { type: [OrderStatusHistorySchema], default: [] },
   },
   { timestamps: true }
 );
+OrderSchema.index({ trackingToken: 1 }, { unique: true, sparse: true });
 OrderSchema.index({ status: 1, createdAt: -1 });
 OrderSchema.index({ paymentStatus: 1, status: 1 });
+OrderSchema.index({ settlementStatus: 1, createdAt: -1 });
+OrderSchema.index({ returnStatus: 1, createdAt: -1 });
+OrderSchema.index({ "courier.provider": 1, "courier.consignmentId": 1 });
 OrderSchema.index({ createdAt: -1 });
+
+const ReturnRequestSchema = new Schema(
+  {
+    returnNumber: { type: String, required: true, unique: true },
+    orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
+    orderNumber: { type: String, required: true },
+    type: { type: String, enum: ["return", "exchange"], default: "return" },
+    status: {
+      type: String,
+      enum: [
+        "requested",
+        "approved",
+        "rejected",
+        "in_transit",
+        "received",
+        "under_inspection",
+        "completed",
+      ],
+      default: "requested",
+    },
+    reason: { type: String, required: true, trim: true, maxlength: 300 },
+    images: { type: [String], default: [] },
+    items: {
+      type: [
+        {
+          productId: { type: String, required: true },
+          productName: { type: String, required: true },
+          sku: { type: String, required: true },
+          size: { type: String, default: "" },
+          color: { type: String, default: "" },
+          quantity: { type: Number, required: true, min: 1 },
+          unitPriceMinor: { type: Number, required: true, min: 0 },
+          unitCostMinor: { type: Number, default: 0, min: 0 },
+          condition: {
+            type: String,
+            enum: ["pending", "sellable", "damaged", "non_sellable", "requires_inspection"],
+            default: "pending",
+          },
+          restockedQty: { type: Number, default: 0, min: 0 },
+          inspectedAt: { type: Date, default: null },
+          inspectedBy: { type: String, default: "" },
+          replacementSku: { type: String, default: "" },
+          priceDiffMinor: { type: Number, default: 0 },
+        },
+      ],
+      required: true,
+    },
+    returnCourier: { type: String, default: "", trim: true },
+    returnTrackingNumber: { type: String, default: "", trim: true },
+    returnCourierChargeMinor: { type: Number, default: 0, min: 0 },
+    refundAmountMinor: { type: Number, default: 0, min: 0 },
+    receivedAt: { type: Date, default: null },
+    inspectedAt: { type: Date, default: null },
+    internalNotes: { type: String, default: "", trim: true },
+    createdBy: { type: String, default: "admin" },
+    statusHistory: {
+      type: [
+        {
+          previousStatus: String,
+          status: String,
+          note: String,
+          actorEmail: String,
+          changedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+    },
+  },
+  { timestamps: true }
+);
+ReturnRequestSchema.index({ orderId: 1, createdAt: -1 });
+ReturnRequestSchema.index({ status: 1, createdAt: -1 });
 
 const InventoryMovementSchema = new Schema(
   {
@@ -243,7 +452,17 @@ const InventoryMovementSchema = new Schema(
     color: { type: String, default: "" },
     type: {
       type: String,
-      enum: ["addition", "adjustment", "sale", "cancel_restore", "return_restock", "damaged"],
+      enum: [
+        "addition",
+        "adjustment",
+        "reserve",
+        "release",
+        "dispatch",
+        "sale",
+        "cancel_restore",
+        "return_restock",
+        "damaged",
+      ],
       required: true,
     },
     quantityDelta: { type: Number, required: true },
@@ -341,6 +560,7 @@ const CouponSchema = new Schema(
 const SiteSettingsSchema = new Schema(
   {
     key: { type: String, required: true, unique: true, default: "default" },
+    storeEpoch: { type: Number, default: 1, min: 1 },
     storeName: { type: String, default: "DEKOY" },
     currencyCode: { type: String, default: "BDT" },
     currencySymbol: { type: String, default: "৳" },
@@ -433,6 +653,44 @@ const AuditLogSchema = new Schema(
 );
 AuditLogSchema.index({ entityType: 1, createdAt: -1 });
 
+// Protected system state & reset audit history (survives all database resets)
+const SystemStateSchema = new Schema(
+  {
+    key: { type: String, required: true, unique: true, default: "default" },
+    maintenanceMode: { type: Boolean, default: false },
+    resetInProgress: { type: Boolean, default: false },
+    resetStartedAt: { type: Date, default: null },
+    resetBy: { type: String, default: "" },
+    storeEpoch: { type: Number, default: 1, min: 1 },
+  },
+  { timestamps: true }
+);
+
+const DatabaseResetLogSchema = new Schema(
+  {
+    idempotencyKey: { type: String, required: true, unique: true },
+    adminId: { type: String, required: true },
+    adminEmail: { type: String, required: true },
+    environment: { type: String, required: true },
+    databaseName: { type: String, required: true },
+    affectedCollections: {
+      type: [{ collectionName: String, label: String, deletedCount: Number }],
+      default: [],
+    },
+    totalDeletedCount: { type: Number, default: 0 },
+    backupRef: { type: String, default: "" },
+    deleteUnusedMedia: { type: Boolean, default: false },
+    mediaDeletedCount: { type: Number, default: 0 },
+    mediaCleanupFailures: { type: [String], default: [] },
+    outcome: { type: String, enum: ["in_progress", "completed", "failed"], default: "in_progress" },
+    errorMessage: { type: String, default: "" },
+    startedAt: { type: Date, default: Date.now },
+    completedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+DatabaseResetLogSchema.index({ createdAt: -1 });
+
 module.exports = {
   HeroSlide: mongoose.models.HeroSlide || mongoose.model("HeroSlide", HeroSlideSchema),
   HeroSettings: mongoose.models.HeroSettings || mongoose.model("HeroSettings", HeroSettingsSchema),
@@ -440,6 +698,9 @@ module.exports = {
   Category: mongoose.models.Category || mongoose.model("Category", CategorySchema),
   Collection: mongoose.models.Collection || mongoose.model("Collection", CollectionSchema),
   Order: mongoose.models.Order || mongoose.model("Order", OrderSchema),
+  Counter: mongoose.models.Counter || mongoose.model("Counter", CounterSchema),
+  ReturnRequest:
+    mongoose.models.ReturnRequest || mongoose.model("ReturnRequest", ReturnRequestSchema),
   InventoryMovement:
     mongoose.models.InventoryMovement || mongoose.model("InventoryMovement", InventoryMovementSchema),
   FinancialEntry:
@@ -451,4 +712,8 @@ module.exports = {
   Admin: mongoose.models.Admin || mongoose.model("Admin", AdminSchema),
   Media: mongoose.models.Media || mongoose.model("Media", MediaSchema),
   AuditLog: mongoose.models.AuditLog || mongoose.model("AuditLog", AuditLogSchema),
+  SystemState:
+    mongoose.models.SystemState || mongoose.model("SystemState", SystemStateSchema),
+  DatabaseResetLog:
+    mongoose.models.DatabaseResetLog || mongoose.model("DatabaseResetLog", DatabaseResetLogSchema),
 };

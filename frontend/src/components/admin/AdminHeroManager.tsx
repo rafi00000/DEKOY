@@ -313,7 +313,25 @@ export function AdminHeroManager({
       {/* Global Hero Settings */}
       <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div className="grid gap-5 sm:grid-cols-3 flex-1">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 flex-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="heroLayout">Hero Layout</Label>
+              <select
+                id="heroLayout"
+                value={settings.layout ?? "split"}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    layout: e.target.value as "split" | "full",
+                  })
+                }
+                className="flex h-11 w-full rounded-[10px] border border-line-strong bg-surface px-3 text-sm"
+              >
+                <option value="split">Editorial Split (Default)</option>
+                <option value="full">Full-Width Image</option>
+              </select>
+            </div>
+
             <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-ivory px-4 py-3">
               <div>
                 <p className="text-xs font-semibold text-charcoal">Hero Enabled</p>
@@ -327,8 +345,8 @@ export function AdminHeroManager({
 
             <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-ivory px-4 py-3">
               <div>
-                <p className="text-xs font-semibold text-charcoal">Autoplay</p>
-                <p className="text-2xs text-ink-muted">Rotate multiple slides</p>
+                <p className="text-xs font-semibold text-charcoal">Desktop Autoplay</p>
+                <p className="text-2xs text-ink-muted">Disabled on mobile</p>
               </div>
               <Switch
                 checked={settings.autoplayEnabled}
@@ -339,7 +357,7 @@ export function AdminHeroManager({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="autoplayInterval">Interval (ms, 4000–12000)</Label>
+              <Label htmlFor="autoplayInterval">Interval (ms, 7000–10000 rec.)</Label>
               <Input
                 id="autoplayInterval"
                 type="number"

@@ -42,11 +42,11 @@ const NAV_LINKS = [
   { label: "Shop", href: "/shop" },
   { label: "New Arrivals", href: "/collections/new-arrivals" },
   { label: "Best Sellers", href: "/collections/best-sellers" },
-  { label: "Sale", href: "/collections/sale" },
+  { label: "Track Order", href: "/track" },
 ];
 
 const iconBtn =
-  "relative inline-flex size-10 items-center justify-center rounded-full text-charcoal transition-colors duration-[180ms] hover:bg-sage/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bottle";
+  "relative inline-flex size-11 items-center justify-center rounded-full text-charcoal transition-colors duration-[180ms] hover:bg-sage/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bottle";
 
 const badgeCls =
   "absolute top-0.5 right-0.5 flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-bottle px-1 text-[0.6875rem] leading-none font-bold text-white ring-2 ring-surface";

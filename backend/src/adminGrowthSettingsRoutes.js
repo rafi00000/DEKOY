@@ -1,8 +1,27 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
+const cloudinary = require("cloudinary").v2;
 const { z } = require("zod");
 const { Admin, AuditLog, Coupon, SiteSettings } = require("./models");
+const {
+  createDatabaseBackup,
+  executeDatabaseReset,
+  getResetOverview,
+} = require("./databaseResetService");
+
+const resetRateMap = new Map();
+function allowResetAttempt(key, max = 3, windowMs = 15 * 60 * 1000) {
+  const now = Date.now();
+  const entry = resetRateMap.get(key);
+  if (!entry || now > entry.resetAt) {
+    resetRateMap.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= max) return false;
+  entry.count += 1;
+  return true;
+}
 
 const router = express.Router();
 const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -147,8 +166,18 @@ router.get(
     if (!doc) {
       doc = (await SiteSettings.create({ key: "default" })).toObject();
     }
+    const defaultZones = [
+      { name: "Inside Dhaka", feeMinor: 8000, estimatedDays: "1-2 days", isActive: true },
+      { name: "Outside Dhaka", feeMinor: 15000, estimatedDays: "3-5 days", isActive: true },
+    ];
     res.setHeader("Cache-Control", "no-store");
-    res.json(doc);
+    res.json({
+      ...doc,
+      deliveryZones:
+        Array.isArray(doc.deliveryZones) && doc.deliveryZones.length > 0
+          ? doc.deliveryZones
+          : defaultZones,
+    });
   })
 );
 
@@ -238,6 +267,72 @@ router.post(
     }).catch(() => {});
 
     res.json({ ok: true });
+  })
+);
+
+// ---------- Secure Database Reset, Backup & Audit History ----------
+router.get(
+  "/system/database/reset-info",
+  route(async (_req, res) => {
+    const info = await getResetOverview();
+    res.setHeader("Cache-Control", "no-store");
+    res.json(info);
+  })
+);
+
+router.post(
+  "/system/database/backup",
+  route(async (req, res) => {
+    const backup = await createDatabaseBackup({ admin: req.admin });
+    res.setHeader("Cache-Control", "no-store");
+    res.status(201).json(backup);
+  })
+);
+
+router.post(
+  "/system/database/reset",
+  route(async (req, res) => {
+    // CSRF custom-header defense in addition to Bearer token + BFF session check
+    if (String(req.headers["x-requested-with"] || "") !== "DEKOY-Admin") {
+      return res.status(403).json({ message: "Missing required security confirmation header." });
+    }
+    if (!allowResetAttempt(`db-reset:${req.admin?.sub || req.ip}`, 5, 15 * 60 * 1000)) {
+      return res.status(429).json({
+        message: "Too many database reset attempts. Please wait 15 minutes before trying again.",
+      });
+    }
+
+    const parsed = z
+      .object({
+        confirmationPhrase: z.string(),
+        password: z.string().min(1),
+        acknowledged: z.boolean(),
+        deleteUnusedMedia: z.boolean().optional().default(false),
+        backupId: z.string().trim().max(100).optional().default(""),
+        idempotencyKey: z.string().trim().min(8).max(128).optional().default(""),
+      })
+      .safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({ message: "All confirmation fields are required." });
+    }
+
+    try {
+      const result = await executeDatabaseReset({
+        admin: req.admin,
+        confirmationPhrase: parsed.data.confirmationPhrase,
+        password: parsed.data.password,
+        acknowledged: parsed.data.acknowledged,
+        deleteUnusedMedia: parsed.data.deleteUnusedMedia,
+        backupId: parsed.data.backupId,
+        idempotencyKey: parsed.data.idempotencyKey,
+        cloudinaryClient: cloudinary,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(result);
+    } catch (err) {
+      res.status(err.status || 500).json({ message: err.message || "Database reset failed." });
+    }
   })
 );
 

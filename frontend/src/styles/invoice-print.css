@@ -1,0 +1,494 @@
+/* ==========================================================================
+   DEKOY Customer Invoice — Screen Preview & A4 Print Stylesheet
+   ========================================================================== */
+
+.dekoy-invoice-doc {
+  background: #ffffff;
+  color: #161c19;
+  font-family: var(--app-font-sans), var(--app-font-bengali), "Manrope", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+  font-size: 10pt;
+  line-height: 1.48;
+  width: 100%;
+  box-sizing: border-box;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.dekoy-invoice-doc *,
+.dekoy-invoice-doc *::before,
+.dekoy-invoice-doc *::after {
+  box-sizing: border-box;
+}
+
+.dekoy-invoice-accent-bar {
+  width: 100%;
+  height: 0;
+  border-top: 2.25pt solid #006a4e;
+  margin-bottom: 16pt;
+}
+
+/* Header */
+.dekoy-invoice-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20pt;
+}
+
+.dekoy-invoice-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 7pt;
+}
+
+.dekoy-invoice-logo {
+  display: block;
+  width: 108pt;
+  height: auto;
+  object-fit: contain;
+}
+
+.dekoy-invoice-brand-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6pt;
+  font-size: 9pt;
+  color: #4b5650;
+  letter-spacing: 0.01em;
+}
+
+.dekoy-invoice-meta {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.dekoy-invoice-title {
+  margin: 0 0 6pt;
+  font-size: 21pt;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: #003d2e;
+}
+
+.dekoy-invoice-meta-grid {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5pt;
+}
+
+.dekoy-invoice-meta-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 8pt;
+  font-size: 9.5pt;
+}
+
+.dekoy-invoice-meta-row dt {
+  color: #55615b;
+  font-weight: 500;
+}
+
+.dekoy-invoice-meta-row dd {
+  margin: 0;
+  color: #161c19;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dekoy-invoice-order-num {
+  color: #006a4e !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.02em;
+}
+
+.dekoy-invoice-divider {
+  border: 0;
+  border-top: 0.75pt solid #d8deda;
+  margin: 15pt 0;
+}
+
+/* Customer & Payment Info */
+.dekoy-invoice-info-grid {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24pt;
+  margin-bottom: 18pt;
+}
+
+.dekoy-invoice-info-col {
+  flex: 1 1 55%;
+  min-width: 0;
+}
+
+.dekoy-invoice-payment-col {
+  flex: 0 1 40%;
+  text-align: right;
+}
+
+.dekoy-invoice-section-label {
+  margin: 0 0 5pt;
+  font-size: 8.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #006a4e;
+}
+
+.dekoy-invoice-customer-name {
+  margin: 0 0 2.5pt;
+  font-size: 11.5pt;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #111714;
+  word-break: break-word;
+}
+
+.dekoy-invoice-body-line {
+  margin: 0 0 2pt;
+  font-size: 10pt;
+  color: #27302b;
+  font-variant-numeric: tabular-nums;
+}
+
+.dekoy-invoice-address {
+  margin: 0;
+  font-size: 9.75pt;
+  line-height: 1.48;
+  color: #3a443f;
+  word-break: break-word;
+}
+
+.dekoy-invoice-payment-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4pt;
+}
+
+.dekoy-invoice-payment-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 10pt;
+  font-size: 10pt;
+}
+
+.dekoy-invoice-payment-row dt {
+  color: #55615b;
+  font-size: 9.25pt;
+}
+
+.dekoy-invoice-payment-row dd {
+  margin: 0;
+  font-weight: 600;
+  color: #161c19;
+}
+
+.dekoy-invoice-status-paid {
+  color: #006a4e !important;
+  font-weight: 700 !important;
+}
+
+.dekoy-invoice-status-due {
+  color: #003d2e !important;
+  font-weight: 700 !important;
+}
+
+.dekoy-invoice-status-refund {
+  color: #991b1b !important;
+  font-weight: 700 !important;
+}
+
+/* Product Table (4 Columns, Multi-Page Safe) */
+.dekoy-invoice-table-wrap {
+  width: 100%;
+  margin-bottom: 16pt;
+}
+
+.dekoy-invoice-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 10pt;
+}
+
+.dekoy-invoice-table thead {
+  display: table-header-group;
+}
+
+.dekoy-invoice-table thead th {
+  padding: 7pt 6pt 7pt 0;
+  border-top: 1pt solid #003d2e;
+  border-bottom: 1pt solid #003d2e;
+  font-size: 8.75pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #003d2e;
+  text-align: left;
+  background: transparent;
+}
+
+.dekoy-invoice-table thead th.dekoy-col-qty,
+.dekoy-invoice-table thead th.dekoy-col-unit,
+.dekoy-invoice-table thead th.dekoy-col-total {
+  text-align: right;
+  padding-right: 0;
+  padding-left: 8pt;
+}
+
+.dekoy-invoice-table tbody td {
+  padding: 8.5pt 6pt 8.5pt 0;
+  border-bottom: 0.5pt solid #dce1de;
+  vertical-align: top;
+  color: #161c19;
+}
+
+.dekoy-invoice-table tbody td.dekoy-col-qty,
+.dekoy-invoice-table tbody td.dekoy-col-unit,
+.dekoy-invoice-table tbody td.dekoy-col-total {
+  text-align: right;
+  padding-right: 0;
+  padding-left: 8pt;
+  white-space: nowrap;
+}
+
+.dekoy-col-desc {
+  width: 54%;
+}
+
+.dekoy-col-qty {
+  width: 11%;
+}
+
+.dekoy-col-unit {
+  width: 17%;
+}
+
+.dekoy-col-total {
+  width: 18%;
+}
+
+.dekoy-invoice-row {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.dekoy-item-name {
+  font-weight: 600;
+  color: #111714;
+  line-height: 1.38;
+  word-break: break-word;
+}
+
+.dekoy-item-variant {
+  margin-top: 2pt;
+  font-size: 9pt;
+  color: #55615b;
+  line-height: 1.35;
+}
+
+.dekoy-item-total {
+  font-weight: 600;
+  color: #111714;
+}
+
+.dekoy-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bill Summary */
+.dekoy-invoice-summary-section {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6pt;
+  margin-bottom: 24pt;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.dekoy-invoice-summary-box {
+  width: 225pt;
+  max-width: 100%;
+}
+
+.dekoy-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12pt;
+  padding: 3.5pt 0;
+  font-size: 10pt;
+}
+
+.dekoy-summary-label {
+  color: #4b5650;
+}
+
+.dekoy-summary-value {
+  color: #161c19;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dekoy-tone-brand {
+  color: #006a4e;
+  font-weight: 600;
+}
+
+.dekoy-tone-refund {
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.dekoy-summary-final {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12pt;
+  margin-top: 7pt;
+  padding: 9pt 0 7pt;
+  border-top: 1.5pt solid #006a4e;
+  border-bottom: 0.75pt solid #003d2e;
+}
+
+.dekoy-summary-final-label {
+  font-size: 11pt;
+  font-weight: 700;
+  color: #003d2e;
+  letter-spacing: 0.01em;
+}
+
+.dekoy-summary-final-amount {
+  font-size: 17pt;
+  font-weight: 800;
+  line-height: 1.1;
+  color: #003d2e;
+  white-space: nowrap;
+}
+
+/* Footer */
+.dekoy-invoice-footer {
+  padding-top: 12pt;
+  border-top: 0.5pt solid #d8deda;
+  text-align: center;
+  font-size: 9.25pt;
+  color: #55615b;
+  letter-spacing: 0.01em;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.dekoy-invoice-footer p {
+  margin: 0;
+}
+
+/* Isolated print route screen wrapper */
+.dekoy-print-page-shell {
+  min-height: 100svh;
+  background: #f4f5f3;
+  padding: 24px 16px 40px;
+}
+
+.dekoy-print-page-toolbar {
+  max-width: 210mm;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dekoy-print-page-sheet {
+  max-width: 210mm;
+  margin: 0 auto;
+  background: #ffffff;
+  padding: 14mm;
+  border: 1px solid #dde2df;
+}
+
+/* Direct-to-body print portal: hidden on screen, sole content when printing */
+#dekoy-invoice-print-portal {
+  display: none;
+}
+
+/* ==========================================================================
+   Native Browser Print & Save as PDF Rules (A4 Portrait, 14mm margins)
+   ========================================================================== */
+@page {
+  size: A4 portrait;
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body {
+    display: block !important;
+    background: #ffffff !important;
+    color: #161c19 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+  }
+
+  /* Hide Toaster / non-printable chrome universally */
+  [data-sonner-toaster],
+  nextjs-portal,
+  .dekoy-no-print,
+  .dekoy-print-page-toolbar {
+    display: none !important;
+  }
+
+  /* Isolated print route (/admin/print/invoice/[id]): strip screen wrapper */
+  .dekoy-print-page-shell {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    min-height: 0 !important;
+  }
+
+  .dekoy-print-page-sheet {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  /* Modal Print / Save PDF & Ctrl+P: print ONLY the direct-to-body portal */
+  body.dekoy-printing-invoice > *:not(#dekoy-invoice-print-portal) {
+    display: none !important;
+  }
+
+  body.dekoy-printing-invoice > #dekoy-invoice-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .dekoy-invoice-doc {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+}

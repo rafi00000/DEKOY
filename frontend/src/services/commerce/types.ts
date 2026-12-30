@@ -10,29 +10,62 @@ export interface OrderItemReceipt {
   image?: string;
   unitPriceMinor: number;
   quantity: number;
+  returnedQty?: number;
   lineTotalMinor: number;
 }
 
 export interface OrderReceiptDTO {
   orderNumber: string;
-  isMockOrder: boolean;
+  trackingToken?: string;
+  isMockOrder?: boolean;
   status: string;
   paymentMethod: string;
   paymentStatus: string;
+  returnStatus?: string;
   currency: string;
   customer: {
     fullName: string;
     phone: string;
+    phoneMasked?: string;
+    altPhone?: string;
+    district?: string;
+    area?: string;
     addressLine1: string;
     city: string;
     deliveryNote?: string;
   };
+  deliveryZoneName?: string;
   items: OrderItemReceipt[];
   subtotalMinor: number;
+  discountCode?: string | null;
   discountMinor: number;
   shippingMinor: number;
+  refundMinor?: number;
   totalMinor: number;
+  paymentCollectedMinor?: number;
+  courier?: {
+    provider: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
+    shippedAt?: string | null;
+    expectedDeliveryDate?: string | null;
+  } | null;
+  cancellation?: {
+    reason?: string;
+    cancelledAt?: string;
+  } | null;
+  failedDelivery?: {
+    reason?: string;
+    failedAt?: string;
+    attempts?: number;
+  } | null;
+  statusHistory?: Array<{
+    status: string;
+    note?: string;
+    changedAt?: string;
+  }>;
   createdAt: string;
+  deliveredAt?: string | null;
 }
 
 export interface CommerceAdapter {

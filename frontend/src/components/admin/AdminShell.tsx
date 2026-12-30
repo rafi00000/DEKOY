@@ -18,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ReceiptText,
+  RotateCcw,
   Search,
   Settings,
   ShieldCheck,
@@ -55,6 +56,7 @@ const PRIMARY_ITEMS: NavItem[] = [
   { href: "/admin/products", label: "Products", icon: Package },
   { href: "/admin/collections", label: "Categories & Collections", icon: FolderTree },
   { href: "/admin/orders", label: "Orders", icon: ShoppingBag },
+  { href: "/admin/returns", label: "Returns", icon: RotateCcw },
   { href: "/admin/inventory", label: "Inventory", icon: Boxes },
 ];
 

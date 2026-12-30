@@ -1,17 +1,20 @@
 import * as React from "react";
 import Link from "next/link";
 import { cva, type VariantProps } from "class-variance-authority";
+import { Loader2 } from "lucide-react";
 import { Slot } from "radix-ui";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-medium transition-all duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-semibold transition-[color,background-color,border-color,box-shadow,transform] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:duration-[100ms] active:scale-[0.975] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        // Storefront rounded pill CTAs
+        // Storefront capsule CTAs (999px)
         brand:
-          "rounded-full bg-bottle text-white hover:bg-bottle-hover shadow-[var(--shadow-subtle)]",
+          "rounded-full bg-bottle text-white hover:bg-bottle-hover active:bg-forest shadow-[var(--shadow-subtle)]",
+        "brand-forest":
+          "rounded-full bg-forest text-ivory hover:bg-forest-elevated shadow-[var(--shadow-subtle)]",
         "brand-outline":
           "rounded-full border border-line-strong bg-transparent text-charcoal hover:border-bottle hover:bg-sage/45",
         "brand-sage":
@@ -19,8 +22,12 @@ const buttonVariants = cva(
         "hero-primary":
           "rounded-full bg-ivory text-forest hover:bg-white shadow-[var(--shadow-subtle)]",
         "hero-secondary":
-          "rounded-full border border-ivory/60 bg-forest/40 text-ivory hover:border-ivory hover:bg-forest/65",
+          "rounded-full border border-ivory/65 bg-forest/45 text-ivory hover:border-ivory hover:bg-forest/70",
         // Admin / standard UI variants
+        admin:
+          "rounded-[8px] bg-bottle text-white hover:bg-bottle-hover",
+        "admin-outline":
+          "rounded-[8px] border border-line-strong bg-surface text-charcoal hover:border-bottle hover:bg-sage/35",
         default: "rounded-full bg-bottle text-white hover:bg-bottle-hover",
         outline:
           "rounded-full border border-line-strong bg-surface text-charcoal hover:bg-subtle",
@@ -35,10 +42,11 @@ const buttonVariants = cva(
       size: {
         default: "h-11 px-5 text-sm",
         sm: "h-9 px-4 text-xs",
-        lg: "h-12 px-7 text-sm font-semibold",
-        pill: "h-12 px-6 text-sm font-semibold sm:px-7",
-        "pill-sm": "h-9 px-4 text-xs font-semibold",
-        "pill-lg": "h-11 px-6 text-sm font-semibold sm:h-14 sm:px-8 sm:text-base",
+        lg: "h-12 px-7 text-sm sm:h-[52px]",
+        // Primary storefront CTA heights: 48-52px mobile, 52-56px desktop
+        pill: "h-12 px-6 text-sm sm:h-[52px] sm:px-7 sm:text-[15px]",
+        "pill-sm": "h-10 px-4 text-xs sm:h-10",
+        "pill-lg": "h-[50px] px-7 text-[15px] sm:h-[54px] sm:px-8 sm:text-base",
         icon: "size-11 rounded-full",
         "icon-sm": "size-9 rounded-full",
       },
@@ -53,6 +61,7 @@ const buttonVariants = cva(
 export type ButtonProps = React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
+    loading?: boolean;
     href?: string;
     target?: string;
     rel?: string;
@@ -63,6 +72,9 @@ export function Button({
   variant = "brand",
   size,
   asChild = false,
+  loading = false,
+  disabled,
+  children,
   href,
   ...props
 }: ButtonProps) {
@@ -78,12 +90,31 @@ export function Button({
         className={classes}
         href={href}
         {...(props as Omit<React.ComponentProps<typeof Link>, "href">)}
-      />
+      >
+        {children}
+      </Link>
     );
   }
 
   const Comp = asChild ? Slot.Root : "button";
-  return <Comp data-slot="button" className={classes} {...props} />;
+  return (
+    <Comp
+      data-slot="button"
+      className={classes}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
+      {loading ? (
+        <>
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          <span>{children}</span>
+        </>
+      ) : (
+        children
+      )}
+    </Comp>
+  );
 }
 
 export { buttonVariants };

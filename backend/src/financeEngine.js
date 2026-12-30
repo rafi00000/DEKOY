@@ -78,6 +78,10 @@ function computeFinancialSummary(orders, financialEntries) {
   let totalOrders = orders.length;
   let completedOrders = 0;
   let pendingOrders = 0;
+  let confirmedOrders = 0;
+  let processingOrders = 0;
+  let shippedOrders = 0;
+  let failedDeliveryOrders = 0;
   let cancelledOrders = 0;
   let returnedOrders = 0;
 
@@ -87,17 +91,38 @@ function computeFinancialSummary(orders, financialEntries) {
   let cogsMinor = 0;
   let recognizedShippingMinor = 0;
   let unpaidCodReceivablesMinor = 0;
+  let pendingCourierSettlementsMinor = 0;
+  let totalSettledMinor = 0;
+  let courierDeductionsMinor = 0;
   let collectedCashMinor = 0;
 
   for (const order of orders) {
-    if (order.status === "delivered") completedOrders += 1;
-    else if (order.status === "cancelled") cancelledOrders += 1;
-    else if (order.status === "returned") returnedOrders += 1;
-    else pendingOrders += 1;
+    const st = order.status;
+    if (st === "delivered") completedOrders += 1;
+    else if (st === "cancelled") cancelledOrders += 1;
+    else if (st === "returned" || st === "partially_returned") returnedOrders += 1;
+    else if (st === "delivery_failed" || st === "returning_to_origin" || st === "returned_to_origin") {
+      failedDeliveryOrders += 1;
+    } else if (st === "confirmed") {
+      confirmedOrders += 1;
+      pendingOrders += 1;
+    } else if (st === "processing") {
+      processingOrders += 1;
+      pendingOrders += 1;
+    } else if (st === "shipped" || st === "out_for_delivery") {
+      shippedOrders += 1;
+      pendingOrders += 1;
+    } else {
+      pendingOrders += 1;
+    }
 
-    // Exclude pending, confirmed, processing, shipped, cancelled from recognized sales
-    // Recognize delivered (and returned with refund/restock adjustments)
-    const isRecognized = order.status === "delivered" || order.status === "returned";
+    totalSettledMinor += order.settledMinor || 0;
+    courierDeductionsMinor += order.courierDeductionsMinor || 0;
+
+    // Recognize delivered, partially_returned, and returned (with refund/restock adjustments).
+    // Strictly exclude pending, confirmed, processing, shipped, cancelled, delivery_failed, and RTO!
+    const isRecognized =
+      st === "delivered" || st === "partially_returned" || st === "returned";
     if (!isRecognized) continue;
 
     grossProductSalesMinor += order.subtotalMinor || 0;
@@ -112,16 +137,36 @@ function computeFinancialSummary(orders, financialEntries) {
     }
 
     const netOrderCash = Math.max(0, (order.totalMinor || 0) - (order.refundMinor || 0));
-    if (order.paymentStatus === "paid") {
-      collectedCashMinor += netOrderCash;
-    } else if (order.status === "delivered" && order.paymentStatus !== "refunded") {
-      unpaidCodReceivablesMinor += netOrderCash;
+    const collected =
+      order.paymentCollectedMinor > 0
+        ? order.paymentCollectedMinor
+        : order.paymentStatus === "paid"
+          ? netOrderCash
+          : 0;
+
+    if (order.paymentStatus === "paid" || collected >= netOrderCash) {
+      collectedCashMinor += Math.max(0, collected - (order.refundMinor || 0));
+    } else if (st === "delivered" && order.paymentStatus !== "refunded") {
+      const remainingCod = Math.max(0, netOrderCash - collected);
+      unpaidCodReceivablesMinor += remainingCod;
+      if (collected > 0) collectedCashMinor += collected;
+    }
+
+    // Pending courier settlement = collected/deliverable COD not yet settled or deducted by courier
+    if (order.settlementStatus === "pending" || order.settlementStatus === "partially_settled") {
+      const base = collected > 0 ? collected : netOrderCash;
+      const pendingSett = Math.max(
+        0,
+        base - (order.settledMinor || 0) - (order.courierDeductionsMinor || 0)
+      );
+      pendingCourierSettlementsMinor += pendingSett;
     }
   }
 
   let otherIncomeMinor = 0;
   let operatingExpensesMinor = 0;
   let inventoryPurchasesMinor = 0;
+  let returnRelatedExpensesMinor = 0;
 
   for (const entry of financialEntries) {
     if (entry.isDeleted) continue;
@@ -129,6 +174,13 @@ function computeFinancialSummary(orders, financialEntries) {
       otherIncomeMinor += entry.amountMinor || 0;
     } else if (entry.entryType === "operating_expense") {
       operatingExpensesMinor += entry.amountMinor || 0;
+      if (
+        String(entry.category || "").toLowerCase().includes("return") ||
+        String(entry.referenceNumber || "").startsWith("RET-") ||
+        String(entry.referenceNumber || "").startsWith("RTO-")
+      ) {
+        returnRelatedExpensesMinor += entry.amountMinor || 0;
+      }
     } else if (entry.entryType === "inventory_purchase") {
       // Tracked separately from operating expenses to prevent double-counting COGS
       inventoryPurchasesMinor += entry.amountMinor || 0;
@@ -161,12 +213,35 @@ function computeFinancialSummary(orders, financialEntries) {
       ? Math.round(netSalesRevenueMinor / recognizedOrderCount)
       : 0;
 
+  // Documented denominators:
+  // Delivery Success Rate = (Delivered + Partially/Fully Returned) / (Delivered Cohort + Failed/RTO)
+  const deliveryAttemptCohort = recognizedOrderCount + failedDeliveryOrders;
+  const deliverySuccessRatePct =
+    deliveryAttemptCohort > 0
+      ? Number(((recognizedOrderCount / deliveryAttemptCohort) * 100).toFixed(2))
+      : 0;
+  // Cancellation Rate = Cancelled / Total Orders
+  const cancellationRatePct =
+    totalOrders > 0 ? Number(((cancelledOrders / totalOrders) * 100).toFixed(2)) : 0;
+  // Return Rate = (Returned + Partially Returned) / Delivered Cohort
+  const returnRatePct =
+    recognizedOrderCount > 0
+      ? Number(((returnedOrders / recognizedOrderCount) * 100).toFixed(2))
+      : 0;
+
   return {
     totalOrders,
     completedOrders,
     pendingOrders,
+    confirmedOrders,
+    processingOrders,
+    shippedOrders,
+    failedDeliveryOrders,
     cancelledOrders,
     returnedOrders,
+    deliverySuccessRatePct,
+    cancellationRatePct,
+    returnRatePct,
     grossSalesMinor: grossProductSalesMinor,
     discountsMinor,
     productRefundsMinor,
@@ -177,12 +252,16 @@ function computeFinancialSummary(orders, financialEntries) {
     recognizedShippingMinor,
     otherIncomeMinor,
     operatingExpensesMinor,
+    returnRelatedExpensesMinor,
     inventoryPurchasesMinor,
     totalRecognizedRevenueMinor,
     netProfitMinor,
     netProfitMarginPct,
     averageOrderValueMinor,
     unpaidCodReceivablesMinor,
+    pendingCourierSettlementsMinor,
+    totalSettledMinor,
+    courierDeductionsMinor,
     collectedCashMinor,
   };
 }

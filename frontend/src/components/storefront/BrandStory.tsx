@@ -25,9 +25,9 @@ export function BrandStory() {
               Born in Dhaka, DEKOY focuses on enduring silhouettes over fleeting noise. We start with menswear staples — hoodies, shirts, and polos — while expanding thoughtfully into womenswear and everyday essentials crafted from breathable, tactile fabrics.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Button href="/about" variant="brand" size="pill">
+              <Button href="/about" variant="brand" size="pill" className="group">
                 Read Our Story
-                <ArrowRight className="size-4" />
+                <ArrowRight className="cta-arrow size-4" />
               </Button>
               <Button href="/faq" variant="brand-outline" size="pill">
                 Sizing & Care FAQ

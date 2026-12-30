@@ -27,7 +27,7 @@ export function SizeGuideDialog({ chartKey = "tops" }: { chartKey?: string }) {
           Size guide
         </button>
       </DialogTrigger>
-      <DialogContent className="max-w-lg rounded-2xl bg-surface">
+      <DialogContent className="max-w-lg rounded-[20px] bg-surface">
         <DialogHeader>
           <DialogTitle>{chart.title}</DialogTitle>
           <DialogDescription>

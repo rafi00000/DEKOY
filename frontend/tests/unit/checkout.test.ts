@@ -7,6 +7,8 @@ describe("Guest COD Checkout & MockCommerceAdapter", () => {
     const ok = guestCheckoutFormSchema.safeParse({
       fullName: "Rafi Ahmed",
       phone: "01799-093453",
+      district: "Dhaka",
+      area: "Dhanmondi",
       addressLine1: "House 14, Road 6, Dhanmondi",
       city: "Dhaka",
       paymentMethod: "cod",
@@ -16,6 +18,8 @@ describe("Guest COD Checkout & MockCommerceAdapter", () => {
     const bad = guestCheckoutFormSchema.safeParse({
       fullName: "A",
       phone: "abc",
+      district: "",
+      area: "",
       addressLine1: "123",
       city: "",
     });
@@ -26,6 +30,8 @@ describe("Guest COD Checkout & MockCommerceAdapter", () => {
     const receipt = await MockCommerceAdapter.createOrder({
       fullName: "Rafi Ahmed",
       phone: "01799-093453",
+      district: "Dhaka",
+      area: "Dhanmondi",
       addressLine1: "Dhanmondi, Dhaka",
       city: "Dhaka",
       deliveryNote: "",
@@ -42,6 +48,8 @@ describe("Guest COD Checkout & MockCommerceAdapter", () => {
       MockCommerceAdapter.createOrder({
         fullName: "Rafi Ahmed",
         phone: "01799-093453",
+        district: "Dhaka",
+        area: "Dhanmondi",
         addressLine1: "Dhanmondi, Dhaka",
         city: "Dhaka",
         deliveryNote: "",

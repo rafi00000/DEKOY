@@ -27,6 +27,22 @@ import { Button } from "@/components/ui/button";
 
 interface AnalyticsPayload {
   range: { preset: string; from: string; to: string };
+  lifecycleSummary?: {
+    totalOrders: number;
+    completedOrders: number;
+    cancelledOrders: number;
+    failedDeliveryOrders: number;
+    returnedOrders: number;
+    deliverySuccessRatePct: number;
+    cancellationRatePct: number;
+    returnRatePct: number;
+    unpaidCodReceivablesMinor: number;
+    pendingCourierSettlementsMinor: number;
+    totalSettledMinor: number;
+    productRefundsMinor: number;
+    returnRelatedExpensesMinor: number;
+    netProfitMinor: number;
+  };
   dailySeries: Array<{
     date: string;
     revenue: number;
@@ -34,7 +50,10 @@ interface AnalyticsPayload {
     income: number;
     expenses: number;
     orders: number;
+    delivered?: number;
+    returned?: number;
   }>;
+  returnReasons?: Array<{ reason: string; count: number }>;
   expenseBreakdown: Array<{ category: string; amount: number; amountMinor: number }>;
   orderStatusDistribution: Array<{ status: string; count: number }>;
   bestSellingProducts: Array<{
@@ -163,6 +182,64 @@ export function AdminAnalyticsView() {
           ))}
         </div>
       </div>
+
+      {/* COD Lifecycle & Settlement KPI Strip */}
+      {data?.lifecycleSummary && (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Delivery Success Rate</p>
+            <p className="mt-1 text-xl font-bold text-bottle">
+              {data.lifecycleSummary.deliverySuccessRatePct}%
+            </p>
+            <p className="text-[10px] text-ink-muted">
+              Delivered / (Delivered + Failed)
+            </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Cancellation Rate</p>
+            <p className="mt-1 text-xl font-bold text-charcoal">
+              {data.lifecycleSummary.cancellationRatePct}%
+            </p>
+            <p className="text-[10px] text-ink-muted">
+              {data.lifecycleSummary.cancelledOrders} of {data.lifecycleSummary.totalOrders} orders
+            </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Return Rate</p>
+            <p className="mt-1 text-xl font-bold text-amber-800">
+              {data.lifecycleSummary.returnRatePct}%
+            </p>
+            <p className="text-[10px] text-ink-muted">
+              {data.lifecycleSummary.returnedOrders} returned (of delivered)
+            </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Outstanding COD</p>
+            <p className="mt-1 text-xl font-bold text-amber-800">
+              {formatMoney(data.lifecycleSummary.unpaidCodReceivablesMinor)}
+            </p>
+            <p className="text-[10px] text-ink-muted">Uncollected customer COD</p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Courier Settlement Pending</p>
+            <p className="mt-1 text-xl font-bold text-forest">
+              {formatMoney(data.lifecycleSummary.pendingCourierSettlementsMinor)}
+            </p>
+            <p className="text-[10px] text-ink-muted">
+              Settled: {formatMoney(data.lifecycleSummary.totalSettledMinor)}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Total Refunds</p>
+            <p className="mt-1 text-xl font-bold text-destructive">
+              {formatMoney(data.lifecycleSummary.productRefundsMinor)}
+            </p>
+            <p className="text-[10px] text-ink-muted">
+              Return costs: {formatMoney(data.lifecycleSummary.returnRelatedExpensesMinor)}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Row 1: Revenue vs Net Profit + Income vs Expenses */}
       <div className="grid gap-6 lg:grid-cols-2">

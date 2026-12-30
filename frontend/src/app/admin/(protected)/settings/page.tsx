@@ -2,6 +2,7 @@ import { Database } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import { AdminSettingsManager } from "@/components/admin/AdminSettingsManager";
+import { AdminDangerZone } from "@/components/admin/AdminDangerZone";
 import { EmptyState } from "@/components/ui/EmptyState";
 import type { SiteSettingsDTO } from "@/types/storefront";
 
@@ -40,5 +41,10 @@ export default async function AdminSettingsPage() {
     );
   }
 
-  return <AdminSettingsManager initialSettings={settings} />;
+  return (
+    <div className="space-y-10">
+      <AdminSettingsManager initialSettings={settings} />
+      <AdminDangerZone />
+    </div>
+  );
 }

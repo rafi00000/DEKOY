@@ -1,8 +1,10 @@
 import { Database } from "lucide-react";
 import { requireAdmin } from "@/lib/auth";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
+import { getSiteSettings } from "@/services/catalogService";
 import { AdminOrdersManager, type AdminOrder } from "@/components/admin/AdminOrdersManager";
 import { EmptyState } from "@/components/ui/EmptyState";
+import type { SiteSettingsDTO } from "@/types/storefront";
 
 export const dynamic = "force-dynamic";
 
@@ -19,13 +21,18 @@ export default async function AdminOrdersPage() {
   }
 
   let orders: AdminOrder[] = [];
+  let siteSettings: SiteSettingsDTO | null = null;
   let failed = false;
 
   try {
-    const res = await fetch(`${getBackendApiUrl()}/admin/orders`, {
-      headers: { Authorization: `Bearer ${admin.backendToken}` },
-      cache: "no-store",
-    });
+    const [res, settings] = await Promise.all([
+      fetch(`${getBackendApiUrl()}/admin/orders`, {
+        headers: { Authorization: `Bearer ${admin.backendToken}` },
+        cache: "no-store",
+      }),
+      getSiteSettings().catch(() => null),
+    ]);
+    siteSettings = settings;
     if (!res.ok) failed = true;
     else orders = await res.json();
   } catch {
@@ -42,5 +49,5 @@ export default async function AdminOrdersPage() {
     );
   }
 
-  return <AdminOrdersManager initialOrders={orders} />;
+  return <AdminOrdersManager initialOrders={orders} siteSettings={siteSettings} />;
 }

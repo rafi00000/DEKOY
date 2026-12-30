@@ -2,8 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -11,7 +13,10 @@ import {
   Heart,
   Minus,
   Plus,
+  RefreshCw,
   ShoppingBag,
+  Truck,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -26,28 +31,48 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ProductRail } from "@/components/storefront/ProductRail";
 import { SizeGuideDialog } from "@/components/product/SizeGuideDialog";
 import { discountPercent, formatMoney } from "@/lib/money";
+import { useBuyNowStore } from "@/stores/useBuyNowStore";
 import { useCartStore } from "@/stores/useCartStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { useWishlistStore } from "@/stores/useWishlistStore";
 import { cn } from "@/lib/utils";
-import type { ProductDTO } from "@/types/storefront";
+import type { ProductDTO, SiteSettingsDTO } from "@/types/storefront";
+
+const RECENTLY_VIEWED_KEY = "dekoy:recently-viewed";
 
 export function ProductDetailView({
   product,
   relatedProducts,
+  catalogProducts = [],
+  siteSettings,
 }: {
   product: ProductDTO;
   relatedProducts: ProductDTO[];
+  catalogProducts?: ProductDTO[];
+  siteSettings?: SiteSettingsDTO;
 }) {
+  const router = useRouter();
+  const cartItems = useCartStore((s) => s.items);
   const addItem = useCartStore((s) => s.addItem);
+  const setBuyNowItem = useBuyNowStore((s) => s.setItem);
   const openCart = useUiStore((s) => s.openCart);
   const saved = useWishlistStore((s) => s.productIds.includes(product.id));
   const toggleWishlist = useWishlistStore((s) => s.toggle);
 
   const colors = useMemo(() => {
-    const map = new Map<string, string>();
-    product.variants.forEach((v) => map.set(v.color, v.colorHex));
-    return Array.from(map.entries()).map(([name, hex]) => ({ name, hex }));
+    const map = new Map<string, { hex: string; hasStock: boolean }>();
+    product.variants.forEach((v) => {
+      const prev = map.get(v.color);
+      map.set(v.color, {
+        hex: v.colorHex,
+        hasStock: Boolean(prev?.hasStock || v.stock > 0),
+      });
+    });
+    return Array.from(map.entries()).map(([name, info]) => ({
+      name,
+      hex: info.hex,
+      hasStock: info.hasStock,
+    }));
   }, [product.variants]);
 
   const sizes = useMemo(() => {
@@ -56,7 +81,6 @@ export function ProductDetailView({
     return Array.from(set);
   }, [product.variants]);
 
-  // Default to first in-stock color
   const firstInStock = product.variants.find((v) => v.stock > 0) ?? product.variants[0];
   const [selectedColor, setSelectedColor] = useState(firstInStock?.color ?? "");
   const [selectedSize, setSelectedSize] = useState(firstInStock?.size ?? "");
@@ -64,10 +88,21 @@ export function ProductDetailView({
   const [imgIndex, setImgIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showStickyBar, setShowStickyBar] = useState(false);
+  const [recentSlugs] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(RECENTLY_VIEWED_KEY);
+      const parsed: string[] = raw ? JSON.parse(raw) : [];
+      return parsed.filter((s) => s && s !== product.slug).slice(0, 8);
+    } catch {
+      return [];
+    }
+  });
 
   const primaryCtaRef = useRef<HTMLDivElement>(null);
   const touchStartX = useRef<number | null>(null);
 
+  // Sticky mobile bar observer (only shows when primary CTAs scroll out of view)
   useEffect(() => {
     const el = primaryCtaRef.current;
     if (!el) return;
@@ -79,6 +114,30 @@ export function ProductDetailView({
     return () => observer.disconnect();
   }, []);
 
+  // Persist current product into Recently Viewed in localStorage
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(RECENTLY_VIEWED_KEY);
+      const parsed: string[] = raw ? JSON.parse(raw) : [];
+      const updated = [product.slug, ...parsed.filter((s) => s && s !== product.slug)].slice(
+        0,
+        10
+      );
+      window.localStorage.setItem(RECENTLY_VIEWED_KEY, JSON.stringify(updated));
+    } catch {
+      // ignore storage errors
+    }
+  }, [product.slug]);
+
+  const recentlyViewedProducts = useMemo(() => {
+    if (recentSlugs.length === 0 || catalogProducts.length === 0) return [];
+    const bySlug = new Map(catalogProducts.map((p) => [p.slug, p]));
+    return recentSlugs
+      .map((s) => bySlug.get(s))
+      .filter((p): p is ProductDTO => Boolean(p && p.id !== product.id))
+      .slice(0, 4);
+  }, [recentSlugs, catalogProducts, product.id]);
+
   const activeVariant = useMemo(
     () =>
       product.variants.find(
@@ -87,15 +146,51 @@ export function ProductDetailView({
     [product.variants, selectedColor, selectedSize]
   );
 
+  // Variant-aware gallery: prioritize active variant image or color-matched images
+  const galleryImages = useMemo(() => {
+    const base = product.images ?? [];
+    const colorMatches = base.filter(
+      (img) => img.color && img.color.toLowerCase() === selectedColor.toLowerCase()
+    );
+    const list = colorMatches.length > 0 ? colorMatches : base;
+    if (activeVariant?.image) {
+      const exists = list.some((i) => i.publicId === activeVariant.image);
+      if (!exists) {
+        return [
+          {
+            publicId: activeVariant.image,
+            alt: `${product.name} — ${activeVariant.color}`,
+            color: activeVariant.color,
+            sortOrder: -1,
+          },
+          ...list,
+        ];
+      }
+    }
+    return list;
+  }, [product.images, product.name, selectedColor, activeVariant]);
+
+  const safeImgIndex = galleryImages.length > 0 ? imgIndex % galleryImages.length : 0;
+  const currentImage = galleryImages[safeImgIndex] ?? galleryImages[0];
+
   const activePriceMinor = activeVariant?.priceOverrideMinor ?? product.priceMinor;
   const discount = discountPercent(activePriceMinor, product.compareAtPriceMinor);
   const maxStock = activeVariant?.stock ?? 0;
-  const canAdd = Boolean(activeVariant && maxStock > 0);
-  const images = product.images;
-  const currentImage = images[imgIndex] ?? images[0];
+
+  // Cart-aware remaining stock limit
+  const qtyAlreadyInBag = useMemo(() => {
+    if (!activeVariant) return 0;
+    const key = `${product.id}:${activeVariant.sku}`;
+    return cartItems.find((i) => i.key === key)?.quantity ?? 0;
+  }, [cartItems, product.id, activeVariant]);
+
+  const remainingAddable = Math.max(0, maxStock - qtyAlreadyInBag);
+  const canAdd = Boolean(activeVariant && maxStock > 0 && remainingAddable > 0);
+  const isOutOfStock = !activeVariant || maxStock <= 0;
 
   const handleColorSelect = (color: string) => {
     setSelectedColor(color);
+    setImgIndex(0);
     const match =
       product.variants.find((v) => v.color === color && v.size === selectedSize && v.stock > 0) ??
       product.variants.find((v) => v.color === color && v.stock > 0) ??
@@ -104,10 +199,14 @@ export function ProductDetailView({
     setQty(1);
   };
 
-  const handleAddToBag = () => {
+  const addSelectedVariant = (): boolean => {
     if (!activeVariant || activeVariant.stock <= 0) {
       toast.error("This size and color combination is currently sold out.");
-      return;
+      return false;
+    }
+    if (remainingAddable <= 0) {
+      toast.info("Maximum available quantity for this variant is already in your bag.");
+      return true;
     }
     addItem({
       productId: product.id,
@@ -118,43 +217,92 @@ export function ProductDetailView({
       size: activeVariant.size,
       color: activeVariant.color,
       colorHex: activeVariant.colorHex,
-      image: activeVariant.image || images[0]?.publicId,
+      image: activeVariant.image || galleryImages[0]?.publicId,
+      unitPriceMinor: activePriceMinor,
+      quantity: Math.min(qty, remainingAddable),
+      maxStock: activeVariant.stock,
+    });
+    return true;
+  };
+
+  const handleAddToBag = () => {
+    if (!addSelectedVariant()) return;
+    toast.success(`Added ${product.name} (${selectedSize}) to bag`);
+    openCart();
+  };
+
+  const handleBuyNow = () => {
+    if (!activeVariant || activeVariant.stock <= 0) {
+      toast.error("This size and color combination is currently sold out.");
+      return;
+    }
+    setBuyNowItem({
+      productId: product.id,
+      productSlug: product.slug,
+      name: product.name,
+      categoryName: product.categoryName,
+      sku: activeVariant.sku,
+      size: activeVariant.size,
+      color: activeVariant.color,
+      colorHex: activeVariant.colorHex,
+      image: activeVariant.image || galleryImages[0]?.publicId,
       unitPriceMinor: activePriceMinor,
       quantity: Math.min(qty, activeVariant.stock),
       maxStock: activeVariant.stock,
     });
-    openCart();
+    router.push("/checkout?mode=buy-now");
   };
+
+  // Dynamic delivery & exchange details from SiteSettings
+  const activeDeliveryZones = (siteSettings?.deliveryZones ?? []).filter(
+    (z) => z.isActive !== false
+  );
+  const returnPolicyCopy =
+    siteSettings?.returnPolicy?.trim() ||
+    "Easy 7-day size exchange on unworn items with original tags.";
+  const cancellationPolicyCopy =
+    siteSettings?.cancellationPolicy?.trim() ||
+    "Orders may be cancelled prior to dispatch.";
+
+  const primaryCollection = product.collectionSlugs?.[0];
 
   return (
     <>
-      <div className="page-container pt-6 pb-12 md:pt-10">
+      <div className="page-container pt-5 pb-24 md:pt-8 md:pb-14">
         {/* Breadcrumb */}
-        <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-          <Link href="/" className="hover:text-bottle">Home</Link>
-          <span>/</span>
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-5 flex flex-wrap items-center gap-2 text-xs text-ink-muted"
+        >
+          <Link href="/" className="hover:text-bottle">
+            Home
+          </Link>
+          <span aria-hidden="true">/</span>
           <Link href={`/collections/${product.categorySlug}`} className="hover:text-bottle">
             {product.categoryName}
           </Link>
-          <span>/</span>
+          <span aria-hidden="true">/</span>
           <span className="font-medium text-charcoal">{product.name}</span>
         </nav>
 
         <div className="grid gap-8 lg:grid-cols-12 lg:gap-12">
-          {/* Left: Gallery */}
-          <div className="lg:col-span-7">
+          {/* Left: Balanced Sticky Product Gallery */}
+          <div className="lg:col-span-7 lg:sticky lg:top-24 lg:self-start">
             <div className="flex flex-col-reverse gap-3 sm:flex-row">
-              {images.length > 1 && (
-                <div className="flex gap-2.5 overflow-x-auto sm:w-20 sm:flex-col">
-                  {images.map((img, i) => (
+              {galleryImages.length > 1 && (
+                <div className="flex gap-2.5 overflow-x-auto pb-1 sm:w-20 sm:flex-col sm:pb-0">
+                  {galleryImages.map((img, i) => (
                     <button
                       key={`${img.publicId}-${i}`}
                       type="button"
                       onClick={() => setImgIndex(i)}
                       aria-label={`View image ${i + 1}`}
+                      aria-current={i === safeImgIndex ? "true" : undefined}
                       className={cn(
-                        "relative aspect-[3/4] w-16 shrink-0 overflow-hidden rounded-xl border-2 bg-subtle sm:w-full",
-                        i === imgIndex ? "border-bottle" : "border-transparent opacity-70 hover:opacity-100"
+                        "relative aspect-[3/4] w-16 shrink-0 overflow-hidden rounded-[10px] border-2 bg-subtle transition-all duration-[180ms] sm:w-full",
+                        i === safeImgIndex
+                          ? "border-bottle opacity-100"
+                          : "border-transparent opacity-65 hover:opacity-100"
                       )}
                     >
                       <Image
@@ -170,29 +318,40 @@ export function ProductDetailView({
               )}
 
               <div
+                tabIndex={galleryImages.length > 1 ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (galleryImages.length <= 1) return;
+                  if (e.key === "ArrowRight")
+                    setImgIndex((i) => (i + 1) % galleryImages.length);
+                  if (e.key === "ArrowLeft")
+                    setImgIndex((i) => (i - 1 + galleryImages.length) % galleryImages.length);
+                }}
                 onTouchStart={(e) => {
                   touchStartX.current = e.touches[0]?.clientX ?? null;
                 }}
                 onTouchEnd={(e) => {
-                  if (images.length <= 1 || touchStartX.current === null) return;
+                  if (galleryImages.length <= 1 || touchStartX.current === null) return;
                   const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
                   if (Math.abs(dx) > 40) {
                     setImgIndex((i) =>
-                      dx < 0 ? (i + 1) % images.length : (i - 1 + images.length) % images.length
+                      dx < 0
+                        ? (i + 1) % galleryImages.length
+                        : (i - 1 + galleryImages.length) % galleryImages.length
                     );
                   }
                   touchStartX.current = null;
                 }}
-                className="relative aspect-[3/4] flex-1 overflow-hidden rounded-2xl bg-subtle"
+                className="relative aspect-[3/4] max-h-[76svh] flex-1 overflow-hidden rounded-[12px] bg-subtle outline-none"
               >
                 {currentImage && (
                   <Image
+                    key={currentImage.publicId}
                     src={currentImage.publicId}
                     alt={currentImage.alt || product.name}
                     fill
                     priority
                     sizes="(min-width: 1024px) 52vw, 100vw"
-                    className="object-cover"
+                    className="object-cover transition-opacity duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                   />
                 )}
 
@@ -205,60 +364,96 @@ export function ProductDetailView({
                   type="button"
                   aria-label="Zoom image"
                   onClick={() => setLightboxOpen(true)}
-                  className="absolute top-3 right-3 flex size-10 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white"
+                  className="absolute top-3 right-3 flex size-11 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] transition-colors hover:bg-white"
                 >
                   <Expand className="size-4" />
                 </button>
 
-                {images.length > 1 && (
+                {galleryImages.length > 1 && (
                   <>
                     <button
                       type="button"
                       aria-label="Previous image"
                       onClick={() =>
-                        setImgIndex((i) => (i - 1 + images.length) % images.length)
+                        setImgIndex(
+                          (i) => (i - 1 + galleryImages.length) % galleryImages.length
+                        )
                       }
-                      className="absolute top-1/2 left-3 hidden size-10 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
+                      className="absolute top-1/2 left-3 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
                     >
                       <ChevronLeft className="size-4" />
                     </button>
                     <button
                       type="button"
                       aria-label="Next image"
-                      onClick={() => setImgIndex((i) => (i + 1) % images.length)}
-                      className="absolute top-1/2 right-3 hidden size-10 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
+                      onClick={() =>
+                        setImgIndex((i) => (i + 1) % galleryImages.length)
+                      }
+                      className="absolute top-1/2 right-3 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
                     >
                       <ChevronRight className="size-4" />
                     </button>
+
+                    {/* Mobile swipe dots */}
+                    <div className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5 sm:hidden">
+                      {galleryImages.map((img, i) => (
+                        <button
+                          key={`dot-${img.publicId}-${i}`}
+                          type="button"
+                          aria-label={`Image ${i + 1}`}
+                          onClick={() => setImgIndex(i)}
+                          className={cn(
+                            "h-1.5 rounded-full transition-all",
+                            i === safeImgIndex ? "w-5 bg-ivory" : "w-1.5 bg-ivory/55"
+                          )}
+                        />
+                      ))}
+                    </div>
                   </>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Right: Product Info & Variant Selector */}
+          {/* Right: Product Info, Variant Selectors & Purchasing Actions */}
           <div className="lg:col-span-5">
-            <p className="eyebrow eyebrow-tick mb-2">{product.categoryName}</p>
-            <h1 className="section-heading text-3xl sm:text-4xl">{product.name}</h1>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <p className="eyebrow eyebrow-tick">{product.categoryName}</p>
+              {primaryCollection && (
+                <Link
+                  href={`/collections/${primaryCollection}`}
+                  className="rounded-full bg-sage/60 px-2.5 py-0.5 text-[11px] font-semibold capitalize text-forest hover:bg-sage"
+                >
+                  {primaryCollection.replace(/-/g, " ")}
+                </Link>
+              )}
+            </div>
 
-            <div className="mt-3 flex items-baseline gap-3">
+            <h1 className="section-heading text-[26px] sm:text-[32px] lg:text-[36px]">
+              {product.name}
+            </h1>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
               <span
                 className={cn(
-                  "text-2xl font-semibold",
+                  "text-2xl font-bold tracking-tight",
                   discount > 0 ? "text-bottle" : "text-charcoal"
                 )}
               >
                 {formatMoney(activePriceMinor)}
               </span>
               {discount > 0 && product.compareAtPriceMinor && (
-                <span className="text-base text-ink-muted line-through">
-                  {formatMoney(product.compareAtPriceMinor)}
-                </span>
+                <>
+                  <span className="text-base text-ink-muted line-through">
+                    {formatMoney(product.compareAtPriceMinor)}
+                  </span>
+                  <Badge variant="sage">Save {discount}%</Badge>
+                </>
               )}
             </div>
 
             {product.shortDescription && (
-              <p className="mt-3 text-sm leading-relaxed text-ink-muted">
+              <p className="mt-3.5 text-[15px] leading-relaxed text-ink-muted">
                 {product.shortDescription}
               </p>
             )}
@@ -269,7 +464,7 @@ export function ProductDetailView({
                 <p className="text-xs font-semibold text-charcoal">
                   Color: <span className="font-normal text-ink-muted">{selectedColor}</span>
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-2.5">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {colors.map((c) => {
                     const active = c.name === selectedColor;
                     return (
@@ -279,10 +474,12 @@ export function ProductDetailView({
                         onClick={() => handleColorSelect(c.name)}
                         aria-pressed={active}
                         className={cn(
-                          "inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors",
+                          "inline-flex h-11 items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all duration-[120ms]",
                           active
-                            ? "border-bottle bg-sage/55 text-forest"
-                            : "border-line-strong bg-surface text-charcoal hover:border-bottle"
+                            ? "border-bottle bg-sage/55 text-forest ring-1 ring-bottle/30"
+                            : c.hasStock
+                              ? "border-line-strong bg-surface text-charcoal hover:border-bottle"
+                              : "border-line bg-subtle/70 text-ink-muted line-through"
                         )}
                       >
                         <span
@@ -290,6 +487,7 @@ export function ProductDetailView({
                           style={{ backgroundColor: c.hex }}
                         />
                         {c.name}
+                        {!c.hasStock && <span className="sr-only">(Sold out)</span>}
                       </button>
                     );
                   })}
@@ -297,7 +495,7 @@ export function ProductDetailView({
               </div>
             )}
 
-            {/* Size Selector */}
+            {/* Size Selector (8px hybrid radius) */}
             <div className="mt-6">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-charcoal">
@@ -319,45 +517,58 @@ export function ProductDetailView({
                       key={sz}
                       type="button"
                       disabled={!variant}
+                      aria-pressed={active}
                       onClick={() => {
                         setSelectedSize(sz);
                         setQty(1);
                       }}
                       className={cn(
-                        "h-11 rounded-[12px] border text-xs font-semibold transition-all",
+                        "h-11 rounded-[8px] border text-xs font-semibold transition-all duration-[120ms]",
                         active
                           ? "border-bottle bg-bottle text-white"
                           : available
                             ? "border-line-strong bg-surface text-charcoal hover:border-bottle"
-                            : "border-line bg-subtle/60 text-ink-muted/60 line-through"
+                            : "border-line bg-subtle/60 text-ink-muted/65 line-through"
                       )}
                     >
                       {sz}
+                      {!available && <span className="sr-only"> (Unavailable)</span>}
                     </button>
                   );
                 })}
               </div>
 
+              {/* Clean availability status (never exposes sensitive warehouse inventory totals) */}
               <p className="mt-2.5 flex items-center gap-1.5 text-xs">
-                {canAdd ? (
+                {isOutOfStock ? (
                   <>
-                    <CheckCircle2 className="size-3.5 text-[#0F7652]" />
-                    <span className="font-medium text-[#0F7652]">
-                      In stock ({maxStock} available)
+                    <XCircle className="size-3.5 text-destructive" aria-hidden="true" />
+                    <span className="font-semibold text-destructive">
+                      Out of stock in {selectedColor} · {selectedSize}
+                    </span>
+                  </>
+                ) : remainingAddable <= 0 ? (
+                  <>
+                    <CheckCircle2 className="size-3.5 text-bottle" aria-hidden="true" />
+                    <span className="font-medium text-bottle">
+                      In stock · Maximum available already in your bag
                     </span>
                   </>
                 ) : (
-                  <span className="font-medium text-destructive">
-                    Currently sold out in {selectedColor} · {selectedSize}
-                  </span>
+                  <>
+                    <CheckCircle2 className="size-3.5 text-[#0F7652]" aria-hidden="true" />
+                    <span className="font-semibold text-[#0F7652]">
+                      {maxStock <= 3 ? "Limited stock available" : "In stock · Ready to ship"}
+                    </span>
+                  </>
                 )}
               </p>
             </div>
 
-            {/* Quantity & Primary CTA */}
+            {/* Quantity + Add to Bag + Buy Now */}
             <div ref={primaryCtaRef} className="mt-6 space-y-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 items-center rounded-full border border-line-strong bg-surface px-1">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-12 sm:h-[52px] items-center rounded-full border border-line-strong bg-surface px-1">
                   <button
                     type="button"
                     aria-label="Decrease quantity"
@@ -371,8 +582,8 @@ export function ProductDetailView({
                   <button
                     type="button"
                     aria-label="Increase quantity"
-                    disabled={!canAdd || qty >= maxStock}
-                    onClick={() => setQty((q) => Math.min(maxStock, q + 1))}
+                    disabled={!canAdd || qty >= remainingAddable}
+                    onClick={() => setQty((q) => Math.min(remainingAddable, q + 1))}
                     className="flex size-10 items-center justify-center rounded-full text-charcoal hover:bg-sage/40 disabled:opacity-35"
                   >
                     <Plus className="size-3.5" />
@@ -381,47 +592,98 @@ export function ProductDetailView({
 
                 <Button
                   type="button"
-                  disabled={!canAdd}
+                  disabled={isOutOfStock}
                   onClick={handleAddToBag}
                   variant="brand"
                   size="pill"
                   className="flex-1"
                 >
                   <ShoppingBag className="size-4" />
-                  {canAdd ? "Add to Bag" : "Sold Out"}
+                  {isOutOfStock ? "Sold Out" : "Add to Bag"}
                 </Button>
 
                 <button
                   type="button"
                   aria-label={saved ? "Remove from saved" : "Save piece"}
+                  aria-pressed={saved}
                   onClick={() => {
                     const next = toggleWishlist(product.id);
                     toast.success(next ? "Saved to wishlist" : "Removed from wishlist");
                   }}
-                  className="flex size-12 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface text-charcoal transition-colors hover:border-bottle"
+                  className="flex size-12 sm:size-[52px] shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface text-charcoal transition-colors duration-[180ms] hover:border-bottle"
                 >
                   <Heart
                     className={cn("size-4.5", saved && "fill-bottle text-bottle")}
                   />
                 </button>
               </div>
+
+              <Button
+                type="button"
+                disabled={isOutOfStock}
+                onClick={handleBuyNow}
+                variant="brand-forest"
+                size="pill"
+                className="group w-full"
+              >
+                Buy Now
+                <ArrowRight className="cta-arrow size-4" />
+              </Button>
+            </div>
+
+            {/* Dynamic Delivery & Exchange Quick Summary */}
+            <div className="mt-6 grid gap-2.5 rounded-[12px] border border-line bg-surface p-4 text-xs">
+              <div className="flex items-start gap-2.5">
+                <Truck className="mt-0.5 size-4 shrink-0 text-bottle" />
+                <div>
+                  <p className="font-semibold text-charcoal">Cash on Delivery Nationwide</p>
+                  <p className="mt-0.5 text-ink-muted">
+                    {activeDeliveryZones.length > 0
+                      ? activeDeliveryZones
+                          .map(
+                            (z) =>
+                              `${z.name}: ${formatMoney(z.feeMinor)} (${z.estimatedDays})`
+                          )
+                          .join(" · ")
+                      : "Inside Dhaka & Nationwide COD delivery"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-2.5 border-t border-line pt-2.5">
+                <RefreshCw className="mt-0.5 size-4 shrink-0 text-bottle" />
+                <div>
+                  <p className="font-semibold text-charcoal">Exchange & Cancellation</p>
+                  <p className="mt-0.5 text-ink-muted">{returnPolicyCopy}</p>
+                </div>
+              </div>
             </div>
 
             {/* Structured Fashion Details Accordions */}
-            <Accordion type="single" collapsible defaultValue="desc" className="mt-8 border-t border-line">
+            <Accordion
+              type="single"
+              collapsible
+              defaultValue="desc"
+              className="mt-7 border-t border-line"
+            >
               <AccordionItem value="desc">
                 <AccordionTrigger>Description</AccordionTrigger>
-                <AccordionContent>{product.description}</AccordionContent>
+                <AccordionContent className="text-[15px] leading-relaxed">
+                  {product.description}
+                </AccordionContent>
               </AccordionItem>
 
-              {product.fabricAndCare?.composition && (
+              {(product.fabricAndCare?.composition ||
+                product.fabricAndCare?.fit ||
+                product.fabricAndCare?.modelInfo) && (
                 <AccordionItem value="fabric">
                   <AccordionTrigger>Fabric & Fit</AccordionTrigger>
                   <AccordionContent className="space-y-1.5">
-                    <p>
-                      <strong className="text-charcoal">Fabric:</strong>{" "}
-                      {product.fabricAndCare.composition}
-                    </p>
+                    {product.fabricAndCare.composition && (
+                      <p>
+                        <strong className="text-charcoal">Fabric:</strong>{" "}
+                        {product.fabricAndCare.composition}
+                      </p>
+                    )}
                     {product.fabricAndCare.fit && (
                       <p>
                         <strong className="text-charcoal">Fit:</strong>{" "}
@@ -450,8 +712,15 @@ export function ProductDetailView({
 
               <AccordionItem value="delivery">
                 <AccordionTrigger>Delivery & Exchanges</AccordionTrigger>
-                <AccordionContent>
-                  Cash on Delivery across Bangladesh. Easy 7-day size exchanges on unworn items with original tags.
+                <AccordionContent className="space-y-1.5">
+                  <p>{returnPolicyCopy}</p>
+                  <p>{cancellationPolicyCopy}</p>
+                  {(siteSettings?.freeDeliveryThresholdMinor ?? 0) > 0 && (
+                    <p className="font-medium text-bottle">
+                      Complimentary delivery on orders over{" "}
+                      {formatMoney(siteSettings?.freeDeliveryThresholdMinor ?? 0)}.
+                    </p>
+                  )}
                 </AccordionContent>
               </AccordionItem>
             </Accordion>
@@ -461,44 +730,65 @@ export function ProductDetailView({
 
       {relatedProducts.length > 0 && (
         <ProductRail
-          eyebrow="Complete the Look"
+          eyebrow="Recommended For You"
           title="You May Also Like"
           href="/shop"
           products={relatedProducts}
         />
       )}
 
-      {/* Mobile Sticky Add-to-Bag Bar */}
+      {recentlyViewedProducts.length > 0 && (
+        <ProductRail
+          eyebrow="Your History"
+          title="Recently Viewed"
+          href="/shop"
+          products={recentlyViewedProducts}
+        />
+      )}
+
+      {/* Non-obstructive Mobile Sticky Purchase Bar */}
       {showStickyBar && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-elevated)] backdrop-blur-sm md:hidden">
-          <div className="flex items-center justify-between gap-3">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/96 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[var(--shadow-elevated)] backdrop-blur-sm md:hidden">
+          <div className="flex items-center justify-between gap-2.5">
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-charcoal">
                 {product.name}
               </p>
-              <p className="text-sm font-semibold text-bottle">
+              <p className="text-sm font-bold text-bottle">
                 {formatMoney(activePriceMinor)} · {selectedSize}
               </p>
             </div>
-            <Button
-              type="button"
-              disabled={!canAdd}
-              onClick={handleAddToBag}
-              variant="brand"
-              size="pill-sm"
-            >
-              <ShoppingBag className="size-3.5" />
-              {canAdd ? "Add to Bag" : "Sold Out"}
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                disabled={isOutOfStock}
+                onClick={handleAddToBag}
+                variant="brand"
+                size="pill-sm"
+              >
+                <ShoppingBag className="size-3.5" />
+                {isOutOfStock ? "Sold Out" : "Add"}
+              </Button>
+              {!isOutOfStock && (
+                <Button
+                  type="button"
+                  onClick={handleBuyNow}
+                  variant="brand-forest"
+                  size="pill-sm"
+                >
+                  Buy Now
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Lightbox Modal */}
+      {/* Lightbox Modal (20px radius) */}
       <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
-        <DialogContent className="max-w-3xl border-0 bg-forest p-2 sm:p-4">
+        <DialogContent className="max-w-3xl rounded-[20px] border-0 bg-forest p-2 sm:p-4">
           <DialogTitle className="sr-only">{product.name}</DialogTitle>
-          <div className="relative aspect-[3/4] max-h-[82svh] w-full overflow-hidden rounded-xl bg-subtle">
+          <div className="relative aspect-[3/4] max-h-[82svh] w-full overflow-hidden rounded-[12px] bg-subtle">
             {currentImage && (
               <Image
                 src={currentImage.publicId}

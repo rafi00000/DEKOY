@@ -183,7 +183,7 @@ export function CatalogExplorer({
                 type="button"
                 onClick={() => updateParam("size", active ? null : sz)}
                 className={cn(
-                  "h-9 min-w-11 rounded-full border px-3.5 text-xs font-semibold transition-colors",
+                  "h-10 min-w-11 rounded-[8px] border px-3.5 text-xs font-semibold transition-colors duration-[120ms]",
                   active
                     ? "border-bottle bg-bottle text-white"
                     : "border-line-strong bg-ivory text-charcoal hover:border-bottle"

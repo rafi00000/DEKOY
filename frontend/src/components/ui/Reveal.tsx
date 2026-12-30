@@ -4,9 +4,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Gentle section entrance. Server-rendered visible so content is never trapped
- * invisible without JS; hidden state is applied only after hydration and
- * revealed smoothly via IntersectionObserver.
+ * Gentle section entrance (350ms, 10px subtle travel).
+ * Server-rendered visible so above-the-fold content is never delayed or trapped invisible.
  */
 export function Reveal({
   children,
@@ -25,7 +24,8 @@ export function Reveal({
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 0.92) return;
+    // Never hide content already in or near the viewport
+    if (rect.top < window.innerHeight * 0.96) return;
 
     el.dataset.hidden = "true";
     const observer = new IntersectionObserver(
@@ -35,7 +35,7 @@ export function Reveal({
           observer.disconnect();
         }
       },
-      { rootMargin: "0px 0px -64px 0px" }
+      { rootMargin: "0px 0px -40px 0px" }
     );
     observer.observe(el);
     return () => observer.disconnect();

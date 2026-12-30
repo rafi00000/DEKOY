@@ -1,9 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { CheckCircle2, MessageCircle } from "lucide-react";
+import { CheckCircle2, Clock, MapPin, PackageSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SITE_CONFIG } from "@/config/site";
 import { formatMoney } from "@/lib/money";
 import type { OrderReceiptDTO } from "@/services/commerce/types";
 
@@ -30,6 +29,21 @@ function parseLastOrder(
   }
 }
 
+const CUSTOMER_STATUS_LABELS: Record<string, string> = {
+  pending: "Order Placed — Awaiting Confirmation",
+  confirmed: "Order Confirmed",
+  processing: "Preparing Your Order",
+  shipped: "Shipped",
+  out_for_delivery: "Out for Delivery",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+  delivery_failed: "Delivery Attempt Unsuccessful",
+  returning_to_origin: "Returning to Studio",
+  returned_to_origin: "Returned",
+  partially_returned: "Partially Returned",
+  returned: "Returned",
+};
+
 export function OrderConfirmationView({
   initialOrder,
   orderNumber,
@@ -48,15 +62,21 @@ export function OrderConfirmationView({
   if (!order) {
     return (
       <div className="page-container py-20 text-center">
-        <p className="eyebrow eyebrow-tick mb-2">Order Lookup</p>
+        <p className="eyebrow eyebrow-tick mb-2">Track Your Order</p>
         <h1 className="section-heading text-3xl sm:text-4xl">
-          Order not found
+          Verification required
         </h1>
-        <p className="mt-3 text-sm text-ink-muted">
-          We couldn&apos;t find order <span className="font-semibold">{orderNumber}</span>.
+        <p className="mt-3 max-w-md mx-auto text-sm text-ink-muted">
+          To protect your privacy, please track order{" "}
+          <span className="font-semibold text-charcoal">{orderNumber}</span> using your
+          tracking link or mobile number.
         </p>
-        <div className="mt-6">
-          <Button href="/shop" variant="brand" size="pill">
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Button href={`/track?orderNumber=${encodeURIComponent(orderNumber)}`} variant="brand" size="pill">
+            <PackageSearch className="size-4" />
+            Track Order
+          </Button>
+          <Button href="/shop" variant="brand-outline" size="pill">
             Continue Shopping
           </Button>
         </div>
@@ -64,30 +84,44 @@ export function OrderConfirmationView({
     );
   }
 
+  const trackHref = order.trackingToken
+    ? `/track?token=${encodeURIComponent(order.trackingToken)}`
+    : `/track?orderNumber=${encodeURIComponent(order.orderNumber)}`;
+
+  const readableStatus =
+    CUSTOMER_STATUS_LABELS[order.status] ?? "Order Placed — Awaiting Confirmation";
+
   return (
-    <div className="page-container py-12 md:py-16">
-      <div className="mx-auto max-w-2xl rounded-3xl border border-line bg-surface p-6 shadow-[var(--shadow-subtle)] sm:p-10">
+    <div className="page-container py-10 md:py-16">
+      <div className="mx-auto max-w-2xl rounded-[20px] border border-line bg-surface p-6 shadow-[var(--shadow-subtle)] sm:p-10">
         <div className="flex flex-col items-center text-center">
           <div className="flex size-14 items-center justify-center rounded-full bg-sage text-forest">
             <CheckCircle2 className="size-7" />
           </div>
-          <p className="eyebrow mt-4">Order Received</p>
-          <h1 className="section-heading mt-2 text-3xl sm:text-4xl">
+          <p className="eyebrow mt-4 text-bottle">Order Placed Successfully</p>
+          <h1 className="section-heading mt-2 text-2xl sm:text-4xl">
             Thank you, {order.customer.fullName}
           </h1>
           <p className="mt-2 text-sm text-ink-muted">
-            Order Number:{" "}
-            <span className="font-semibold text-charcoal">{order.orderNumber}</span>
+            Order ID:{" "}
+            <span className="font-bold text-charcoal">{order.orderNumber}</span>
           </p>
-          {order.isMockOrder && (
-            <span className="mt-3 rounded-full bg-sand px-3 py-1 text-2xs font-semibold text-charcoal">
-              Demo / Mock COD Order Record
-            </span>
+
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-ivory px-4 py-1.5 text-xs font-semibold text-forest border border-line">
+            <Clock className="size-3.5 text-bottle" />
+            {readableStatus}
+          </div>
+
+          {order.status === "pending" && (
+            <p className="mt-2.5 max-w-md text-xs leading-relaxed text-ink-muted">
+              Your order has been received and is pending verification. Our team may reach out
+              by phone shortly to confirm delivery details before dispatch.
+            </p>
           )}
         </div>
 
         <div className="mt-8 space-y-4 border-t border-line pt-6">
-          <h2 className="text-sm font-semibold text-charcoal">Items Ordered</h2>
+          <h2 className="text-sm font-semibold text-charcoal">Order Summary</h2>
           <ul className="divide-y divide-line">
             {order.items.map((item) => (
               <li key={item.sku} className="flex justify-between py-3 text-sm">
@@ -104,31 +138,51 @@ export function OrderConfirmationView({
             ))}
           </ul>
 
-          <div className="flex justify-between border-t border-line pt-4 text-base font-semibold">
-            <span>Total (Cash on Delivery)</span>
-            <span className="text-bottle">{formatMoney(order.totalMinor)}</span>
+          <div className="space-y-1.5 border-t border-line pt-4 text-sm">
+            <div className="flex justify-between">
+              <span className="text-ink-muted">Subtotal</span>
+              <span>{formatMoney(order.subtotalMinor)}</span>
+            </div>
+            {order.discountMinor > 0 && (
+              <div className="flex justify-between text-bottle">
+                <span>Discount</span>
+                <span>-{formatMoney(order.discountMinor)}</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-ink-muted">Delivery Charge</span>
+              <span>
+                {order.shippingMinor === 0 ? "Free" : formatMoney(order.shippingMinor)}
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-line pt-3 text-base font-bold">
+              <span>Amount Payable (Cash on Delivery)</span>
+              <span className="text-bottle">{formatMoney(order.totalMinor)}</span>
+            </div>
           </div>
         </div>
 
-        <div className="mt-6 rounded-2xl bg-ivory p-4 text-xs text-ink-muted space-y-1">
-          <p className="font-semibold text-charcoal">Delivery Details</p>
-          <p>{order.customer.addressLine1}, {order.customer.city}</p>
-          <p>Phone: {order.customer.phone}</p>
+        <div className="mt-6 rounded-[12px] bg-ivory p-4 text-xs text-ink-muted space-y-1">
+          <p className="flex items-center gap-1.5 font-semibold text-charcoal">
+            <MapPin className="size-3.5 text-bottle" />
+            Delivery Information
+          </p>
+          <p className="text-charcoal">
+            {order.customer.addressLine1}
+            {order.customer.area ? `, ${order.customer.area}` : ""}
+            {order.customer.district ? `, ${order.customer.district}` : `, ${order.customer.city}`}
+          </p>
+          <p>Contact: {order.customer.phone}</p>
+          <p>Payment Method: Cash on Delivery</p>
         </div>
 
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <Button href="/shop" variant="brand" size="pill">
-            Continue Shopping
+          <Button href={trackHref} variant="brand" size="pill">
+            <PackageSearch className="size-4" />
+            Track Order
           </Button>
-          <Button
-            href={SITE_CONFIG.facebookUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            variant="brand-outline"
-            size="pill"
-          >
-            <MessageCircle className="size-4" />
-            Message DEKOY
+          <Button href="/shop" variant="brand-outline" size="pill">
+            Continue Shopping
           </Button>
         </div>
       </div>

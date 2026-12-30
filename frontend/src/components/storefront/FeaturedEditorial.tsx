@@ -16,9 +16,9 @@ export function FeaturedEditorial() {
               Anchored by our signature Bottle Green palette — heavyweight combed cotton hoodies, airy linen-cotton shirts, and structured piqué polos designed to move effortlessly through Dhaka&apos;s seasons.
             </p>
             <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Button href="/collections/bottle-green-edit" variant="hero-primary" size="pill">
+              <Button href="/collections/bottle-green-edit" variant="hero-primary" size="pill" className="group">
                 Explore the Edit
-                <ArrowRight className="size-4" />
+                <ArrowRight className="cta-arrow size-4" />
               </Button>
               <Button href="/shop" variant="hero-secondary" size="pill">
                 Shop All

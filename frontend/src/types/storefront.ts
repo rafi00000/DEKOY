@@ -37,6 +37,7 @@ export interface HeroSlideDTO {
 }
 
 export interface HeroSettingsDTO {
+  layout?: "split" | "full";
   isEnabled: boolean;
   autoplayEnabled: boolean;
   autoplayIntervalMs: number;
@@ -118,6 +119,8 @@ export interface ProductDTO {
   categorySlug: string;
   categoryName: string;
   collectionSlugs: string[];
+  tags?: string[];
+  relatedProductIds?: string[];
   variants: ProductVariantDTO[];
   sizeGuideKey?: string;
   lowStockThreshold?: number;
@@ -157,6 +160,7 @@ export interface HomepageSectionConfigDTO {
 }
 
 export interface SiteSettingsDTO {
+  storeEpoch?: number;
   storeName?: string;
   currencyCode?: string;
   currencySymbol?: string;

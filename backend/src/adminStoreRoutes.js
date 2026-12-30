@@ -69,6 +69,8 @@ const productSchema = z.object({
   categorySlug: z.string().trim().min(1),
   categoryName: z.string().trim().min(1),
   collectionSlugs: z.array(z.string().trim()).default([]),
+  tags: z.array(z.string().trim()).default([]),
+  relatedProductIds: z.array(z.string().trim()).default([]),
   variants: z.array(variantSchema).min(1, "At least one variant is required"),
   sizeGuideKey: z.string().trim().default("tops"),
   lowStockThreshold: z.number().int().min(0).default(5),

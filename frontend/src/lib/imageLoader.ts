@@ -1,0 +1,60 @@
+export interface ImageLoaderParams {
+  src: string;
+  width: number;
+  quality?: number;
+}
+
+/**
+ * Custom Next.js image loader supporting:
+ * 1. Local static assets (/brand/..., /images/...)
+ * 2. Cloudinary public_ids (e.g. "dekoy/hero/autumn-01")
+ * 3. Absolute HTTPS URLs (Unsplash placeholders or full Cloudinary URLs)
+ */
+export function buildImageUrl(
+  src: string,
+  width?: number,
+  quality: number | "auto" = "auto"
+): string {
+  if (!src) return "/brand/dekoy-mark.png";
+  if (src.startsWith("/")) return src;
+
+  if (src.startsWith("http://") || src.startsWith("https://")) {
+    if (src.includes("res.cloudinary.com") && src.includes("/image/upload/")) {
+      const transforms = [
+        "f_auto",
+        `q_${quality}`,
+        "c_limit",
+        width ? `w_${width}` : null,
+      ]
+        .filter(Boolean)
+        .join(",");
+      return src.replace("/image/upload/", `/image/upload/${transforms}/`);
+    }
+    if (src.includes("images.unsplash.com") && width) {
+      const url = new URL(src);
+      url.searchParams.set("w", String(width));
+      url.searchParams.set("auto", "format");
+      url.searchParams.set("q", String(quality === "auto" ? 80 : quality));
+      return url.toString();
+    }
+    return src;
+  }
+
+  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+  if (!cloudName) return src;
+
+  const transforms = [
+    "f_auto",
+    `q_${quality}`,
+    "c_limit",
+    width ? `w_${width}` : null,
+  ]
+    .filter(Boolean)
+    .join(",");
+
+  return `https://res.cloudinary.com/${cloudName}/image/upload/${transforms}/${src.replace(/^\/+/, "")}`;
+}
+
+export default function dekoyImageLoader({ src, width, quality }: ImageLoaderParams): string {
+  return buildImageUrl(src, width, quality ?? "auto");
+}

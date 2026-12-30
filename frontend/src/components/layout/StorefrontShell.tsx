@@ -1,0 +1,30 @@
+import type { ReactNode } from "react";
+import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
+import { Header } from "@/components/layout/Header";
+import { Footer } from "@/components/layout/Footer";
+import { CartDrawer } from "@/features/cart/CartDrawer";
+import type { CategoryDTO, SiteSettingsDTO } from "@/types/storefront";
+
+export function StorefrontShell({
+  categories,
+  settings,
+  children,
+}: {
+  categories: CategoryDTO[];
+  settings: SiteSettingsDTO;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <AnnouncementBar
+        enabled={settings.announcementEnabled}
+        text={settings.announcementText}
+        href={settings.announcementUrl}
+      />
+      <Header categories={categories} />
+      <main className="flex-1 bg-ivory">{children}</main>
+      <Footer categories={categories} settings={settings} />
+      <CartDrawer />
+    </>
+  );
+}

@@ -1,0 +1,27 @@
+{
+  "name": "dekoy-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Independent Express + MongoDB API server for DEKOY storefront and Hero CMS",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "seed:admin": "node scripts/seed-admin.js",
+    "seed:catalog": "node scripts/seed-catalog.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.10.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.5.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.14.1",
+    "multer": "^2.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}

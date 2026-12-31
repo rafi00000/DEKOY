@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Search, X } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { SearchResultSkeleton } from "@/components/motion/Skeletons";
 import { formatMoney } from "@/lib/money";
 import type { ProductDTO } from "@/types/storefront";
 
@@ -126,9 +127,7 @@ export function SearchModal({
               </div>
             </div>
           ) : loading ? (
-            <p className="py-6 text-center text-sm text-ink-muted">
-              Searching DEKOY...
-            </p>
+            <SearchResultSkeleton count={4} />
           ) : results.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-muted">
               No pieces matched &ldquo;{query.trim()}&rdquo;.

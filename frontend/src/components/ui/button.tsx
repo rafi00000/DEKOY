@@ -1,8 +1,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Loader2 } from "lucide-react";
 import { Slot } from "radix-ui";
+import { LoadingSpinner } from "@/components/motion/LoadingSpinner";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
@@ -107,7 +107,7 @@ export function Button({
     >
       {loading ? (
         <>
-          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          <LoadingSpinner size="sm" />
           <span>{children}</span>
         </>
       ) : (

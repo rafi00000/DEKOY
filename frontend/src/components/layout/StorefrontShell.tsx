@@ -3,7 +3,7 @@ import { AnnouncementBar } from "@/components/layout/AnnouncementBar";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { StoreEpochGuard } from "@/components/layout/StoreEpochGuard";
-import { CartDrawer } from "@/features/cart/CartDrawer";
+import { LazyCartDrawer } from "@/features/cart/LazyCartDrawer";
 import type { CategoryDTO, SiteSettingsDTO } from "@/types/storefront";
 
 export function StorefrontShell({
@@ -26,7 +26,7 @@ export function StorefrontShell({
       <Header categories={categories} />
       <main className="flex-1 bg-ivory">{children}</main>
       <Footer categories={categories} settings={settings} />
-      <CartDrawer />
+      <LazyCartDrawer />
     </>
   );
 }

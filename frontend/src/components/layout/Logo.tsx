@@ -15,6 +15,9 @@ export function Logo({
       <img
         src="/brand/dekoy-mark.png"
         alt="DEKOY"
+        width={32}
+        height={32}
+        decoding="async"
         className={cn("h-8 w-8 rounded-lg object-contain", className)}
       />
     );
@@ -24,8 +27,11 @@ export function Logo({
     return (
       /* eslint-disable-next-line @next/next/no-img-element */
       <img
-        src="/brand/dekoy-lockup-light.png"
+        src="/brand/dekoy-lockup-light.webp"
         alt="DEKOY"
+        width={160}
+        height={95}
+        decoding="async"
         className={cn("h-8 w-auto object-contain", className)}
       />
     );
@@ -34,8 +40,11 @@ export function Logo({
   return (
     /* eslint-disable-next-line @next/next/no-img-element */
     <img
-      src="/brand/dekoy-wordmark-dark.png"
+      src="/brand/dekoy-wordmark-dark.webp"
       alt="DEKOY"
+      width={160}
+      height={18}
+      decoding="async"
       className={cn("h-5 w-auto object-contain", className)}
     />
   );

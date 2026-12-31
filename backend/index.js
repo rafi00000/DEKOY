@@ -18,6 +18,13 @@ const {
   router: adminGrowthSettingsRoutes,
   evaluateCouponRule,
 } = require("./src/adminGrowthSettingsRoutes");
+const adminCustomerRoutes = require("./src/adminCustomerRoutes");
+const adminMediaRoutes = require("./src/adminMediaRoutes");
+const { customerRouter, resolveOptionalCustomer } = require("./src/customerRoutes");
+const {
+  normalizeBangladeshPhone,
+  reconcileDefaultAddress,
+} = require("./src/customerAuthEngine");
 const {
   Admin,
   AuditLog,
@@ -425,6 +432,8 @@ const checkoutSchema = z.object({
   deliveryNote: z.string().trim().max(240).optional().default(""),
   discountCode: z.string().trim().max(40).optional().default(""),
   paymentMethod: z.enum(["cod"]).default("cod"),
+  saveAddress: z.boolean().optional().default(false),
+  addressLabel: z.string().trim().max(40).optional().default("Home"),
   idempotencyKey: z.string().min(8).max(128),
   items: z
     .array(
@@ -597,6 +606,10 @@ app.post(
       const trackingToken = crypto.randomBytes(16).toString("hex");
       const totalMinor = Math.max(0, netMerchandise + shippingMinor);
 
+      // Server-side customer association ONLY — never trust client-submitted customerId
+      const authenticatedCustomerCtx = await resolveOptionalCustomer(req);
+      const authenticatedCustomer = authenticatedCustomerCtx?.customer || null;
+
       const created = await Order.create({
         orderNumber,
         trackingToken,
@@ -609,10 +622,12 @@ app.post(
         returnStatus: "none",
         reservationState: "reserved",
         currency: siteSettings?.currencyCode || "BDT",
+        customerId: authenticatedCustomer ? authenticatedCustomer._id : null,
         customer: {
           fullName: data.fullName,
           phone: data.phone,
           altPhone: data.altPhone || "",
+          email: authenticatedCustomer?.email || "",
           district: data.district || data.city,
           area: data.area || "",
           addressLine1: data.addressLine1,
@@ -620,6 +635,7 @@ app.post(
           deliveryNote: data.deliveryNote,
         },
         deliveryZoneName: matchedZone?.name || data.deliveryZoneName || "",
+        deliveryEstimatedDays: matchedZone?.estimatedDays || "",
         deliveryMethod: data.deliveryMethod || "standard_cod",
         items: snapshots,
         subtotalMinor,
@@ -636,13 +652,40 @@ app.post(
             paymentStatus: "unpaid",
             settlementStatus: "not_applicable",
             returnStatus: "none",
-            note: "Order placed via checkout",
+            note: authenticatedCustomer
+              ? `Order placed by registered customer (${authenticatedCustomer.customerCode})`
+              : "Order placed via checkout",
             customerNote: "Your order has been received and is awaiting confirmation.",
             source: "customer",
-            actorEmail: "customer",
+            actorEmail: authenticatedCustomer?.email || "customer",
           },
         ],
       });
+
+      // Optionally save new delivery address for authenticated customer
+      if (authenticatedCustomer && data.saveAddress && (authenticatedCustomer.addresses || []).length < 10) {
+        const normPhone = normalizeBangladeshPhone(data.phone) || data.phone;
+        authenticatedCustomer.addresses.push({
+          label: data.addressLabel || "Home",
+          recipientName: data.fullName,
+          phone: normPhone,
+          altPhone: data.altPhone || "",
+          district: data.district || data.city,
+          area: data.area || data.city,
+          addressLine1: data.addressLine1,
+          deliveryNote: data.deliveryNote || "",
+          isDefault: authenticatedCustomer.addresses.length === 0,
+        });
+        const reconciled = reconcileDefaultAddress(
+          authenticatedCustomer.addresses.map((a) => a.toObject()),
+          authenticatedCustomer.defaultAddressId
+        );
+        authenticatedCustomer.addresses.forEach((a) => {
+          a.isDefault = a._id.toString() === reconciled.defaultAddressId;
+        });
+        authenticatedCustomer.defaultAddressId = reconciled.defaultAddressId;
+        await authenticatedCustomer.save().catch(() => {});
+      }
 
       // Record stock reservation movements with real previous/new available stock
       await InventoryMovement.insertMany(
@@ -893,12 +936,17 @@ app.get("/admin/verify", verifyAdmin, (req, res) => {
   res.json({ ok: true, admin: req.admin });
 });
 
+// ---------- Customer Accounts, Auth, Addresses, Orders, Wishlist & Returns ----------
+app.use("/customer", requireDb, customerRouter);
+
 app.use("/admin", verifyAdmin, requireDb, adminOverviewRoutes);
 app.use("/admin", verifyAdmin, requireDb, adminStoreRoutes);
 app.use("/admin", verifyAdmin, requireDb, adminOrderInventoryRoutes);
 app.use("/admin", verifyAdmin, requireDb, adminFinanceRoutes);
 app.use("/admin", verifyAdmin, requireDb, adminAnalyticsRoutes);
 app.use("/admin", verifyAdmin, requireDb, adminGrowthSettingsRoutes);
+app.use("/admin/customers", verifyAdmin, requireDb, adminCustomerRoutes);
+app.use("/admin/media", verifyAdmin, requireDb, adminMediaRoutes);
 
 // ---------- Admin Hero CMS ----------
 app.get(
@@ -1036,46 +1084,7 @@ app.patch(
   })
 );
 
-// ---------- Admin Media Upload ----------
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-app.post(
-  "/admin/media/upload",
-  verifyAdmin,
-  requireDb,
-  upload.single("file"),
-  route(async (req, res) => {
-    if (!cloudinaryReady) return res.status(503).json({ message: "Cloudinary not configured" });
-    if (!req.file) return res.status(400).json({ message: "File is required" });
-    const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
-    if (!allowed.has(req.file.mimetype)) return res.status(400).json({ message: "Unsupported image format" });
-
-    const folder = `${process.env.CLOUDINARY_FOLDER || "dekoy"}/hero`;
-    const result = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream({ folder, resource_type: "image" }, (err, r) =>
-        err || !r ? reject(err || new Error("Upload failed")) : resolve(r)
-      );
-      stream.end(req.file.buffer);
-    });
-
-    await Media.create({
-      publicId: result.public_id,
-      secureUrl: result.secure_url,
-      folder,
-      width: result.width,
-      height: result.height,
-      format: result.format,
-      bytes: result.bytes,
-      uploadedBy: req.admin.sub,
-    });
-
-    res.status(201).json({
-      publicId: result.public_id,
-      secureUrl: result.secure_url,
-      width: result.width,
-      height: result.height,
-    });
-  })
-);
+// ---------- Admin Media routes mounted via ./src/adminMediaRoutes ----------
 
 app.use((err, _req, res, _next) => {
   console.error(err);

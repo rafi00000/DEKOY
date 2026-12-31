@@ -34,11 +34,18 @@ function generateOrderNumber(): string {
 }
 
 export const MockCommerceAdapter: CommerceAdapter = {
-  async createOrder(payload: CheckoutApiPayload): Promise<OrderReceiptDTO> {
+  async createOrder(
+    payload: CheckoutApiPayload,
+    customerToken?: string | null
+  ): Promise<OrderReceiptDTO> {
     if (isBackendApiConfigured()) {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (customerToken) {
+        headers["X-Customer-Auth"] = `Bearer ${customerToken}`;
+      }
       const res = await fetch(`${getBackendApiUrl()}/checkout`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
         cache: "no-store",
       });

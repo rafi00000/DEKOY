@@ -22,23 +22,23 @@ import { formatMoney } from "@/lib/money";
 import type { OrderReceiptDTO } from "@/services/commerce/types";
 
 const TIMELINE_STEPS = [
-  { key: "pending", label: "Order Placed" },
-  { key: "confirmed", label: "Order Confirmed" },
-  { key: "processing", label: "Preparing Your Order" },
+  { key: "pending", label: "Pending" },
+  { key: "confirmed", label: "Confirmed" },
+  { key: "packed", label: "Packed" },
   { key: "shipped", label: "Shipped" },
-  { key: "out_for_delivery", label: "Out for Delivery" },
   { key: "delivered", label: "Delivered" },
 ] as const;
 
 const STEP_INDEX: Record<string, number> = {
   pending: 0,
   confirmed: 1,
+  packed: 2,
   processing: 2,
   shipped: 3,
-  out_for_delivery: 4,
-  delivered: 5,
-  partially_returned: 5,
-  returned: 5,
+  out_for_delivery: 3,
+  delivered: 4,
+  partially_returned: 4,
+  returned: 4,
 };
 
 function friendlyPaymentLabel(status: string): string {

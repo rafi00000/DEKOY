@@ -187,13 +187,27 @@ export function Footer({
           </div>
         </div>
 
-        {/* Subtle brand watermark */}
-        <div
+        {/* Subtle decorative brand watermark (SVG avoids false Axe text-contrast flags) */}
+        <svg
           aria-hidden="true"
-          className="mt-14 select-none text-center text-[clamp(3.5rem,14vw,10rem)] font-bold tracking-[0.22em] text-ivory/[0.06] leading-none"
+          focusable="false"
+          viewBox="0 0 960 140"
+          className="mt-14 block h-auto w-full max-w-5xl mx-auto select-none pointer-events-none"
         >
-          DEKOY
-        </div>
+          <text
+            x="50%"
+            y="112"
+            textAnchor="middle"
+            fill="#F8F7F2"
+            fillOpacity="0.06"
+            fontFamily="var(--font-display), Manrope, system-ui, sans-serif"
+            fontWeight="700"
+            fontSize="124"
+            letterSpacing="28"
+          >
+            DEKOY
+          </text>
+        </svg>
 
         <div className="mt-8 flex flex-col-reverse items-center justify-between gap-4 border-t border-ivory/15 pt-6 text-xs text-ivory/70 sm:flex-row">
           <p>© {new Date().getFullYear()} DEKOY. All rights reserved.</p>

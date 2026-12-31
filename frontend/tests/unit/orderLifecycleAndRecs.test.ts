@@ -277,4 +277,55 @@ describe("DEKOY Order Lifecycle, Recommendations & Security Tests", () => {
     expect(summary.pendingCourierSettlementsMinor).toBe(200000);
     expect(summary.returnRelatedExpensesMinor).toBe(15000);
   });
+
+  it("supports simplified Pending -> Confirmed -> Packed -> Shipped -> Delivered workflow & keeps packed excluded from sales", () => {
+    expect(validateFulfillmentTransition("pending", "confirmed").valid).toBe(true);
+    expect(validateFulfillmentTransition("confirmed", "packed").valid).toBe(true);
+    expect(validateFulfillmentTransition("packed", "shipped").valid).toBe(true);
+    expect(validateFulfillmentTransition("shipped", "delivered").valid).toBe(true);
+    expect(validateFulfillmentTransition("packed", "cancelled").valid).toBe(true);
+    expect(validateFulfillmentTransition("packed", "delivered").valid).toBe(false);
+
+    // Simplified return flow: Requested -> Approved -> Received -> Completed
+    expect(validateReturnTransition("requested", "approved").valid).toBe(true);
+    expect(validateReturnTransition("approved", "received").valid).toBe(true);
+    expect(validateReturnTransition("received", "completed").valid).toBe(true);
+
+    // Packed orders must NOT count as recognized sales revenue
+    const summary = computeFinancialSummary(
+      [
+        {
+          status: "packed",
+          paymentStatus: "unpaid",
+          subtotalMinor: 250000,
+          discountMinor: 0,
+          refundMinor: 0,
+          shippingMinor: 8000,
+          totalMinor: 258000,
+          items: [{ quantity: 1, unitCostMinor: 100000, restockedQty: 0 }],
+        },
+      ],
+      []
+    );
+    expect(summary.netSalesRevenueMinor).toBe(0);
+    expect(summary.processingOrders).toBe(1);
+
+    // Immutable deliveryEstimatedDays exposed to customer without leaking admin notes/costs
+    const safe = sanitizeOrderForCustomer({
+      orderNumber: "DK-10099",
+      status: "packed",
+      paymentStatus: "unpaid",
+      deliveryZoneName: "Inside Dhaka",
+      deliveryEstimatedDays: "1-2 days",
+      notes: "INTERNAL",
+      customer: { fullName: "Nadia", phone: "01711-000000", addressLine1: "Banani", city: "Dhaka" },
+      items: [],
+      subtotalMinor: 250000,
+      shippingMinor: 8000,
+      totalMinor: 258000,
+    });
+    expect(safe.deliveryZoneName).toBe("Inside Dhaka");
+    expect(safe.deliveryEstimatedDays).toBe("1-2 days");
+    expect(safe.notes).toBeUndefined();
+  });
 });

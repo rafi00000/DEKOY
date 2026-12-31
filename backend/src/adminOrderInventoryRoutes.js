@@ -223,6 +223,7 @@ const orderUpdateSchema = z.object({
     .enum([
       "pending",
       "confirmed",
+      "packed",
       "processing",
       "shipped",
       "out_for_delivery",
@@ -389,16 +390,6 @@ router.patch(
       order.reservationState = "dispatched";
       order.courier = order.courier || {};
       if (!order.courier.shippedAt) order.courier.shippedAt = new Date();
-
-      if (order.courier?.forwardChargeMinor > 0) {
-        await upsertBusinessCourierExpense({
-          referenceNumber: `FWD-${order.orderNumber}`,
-          title: `Forward Courier — ${order.orderNumber}`,
-          amountMinor: order.courier.forwardChargeMinor,
-          description: `Forward shipping charge (${order.courier.provider || "Courier"}) for ${order.orderNumber}`,
-          actorEmail,
-        });
-      }
     }
 
     // 3. Cancellation (only pre-shipment allowed by state machine; release reservation cleanly!)
@@ -481,15 +472,6 @@ router.patch(
       order.failedDelivery.rtoStatus = "received";
       order.failedDelivery.receivedAt = new Date();
       order.settlementStatus = "not_applicable";
-      if (order.courier?.returnChargeMinor > 0) {
-        await upsertBusinessCourierExpense({
-          referenceNumber: `RTO-${order.orderNumber}`,
-          title: `Return-to-Origin Courier — ${order.orderNumber}`,
-          amountMinor: order.courier.returnChargeMinor,
-          description: `RTO courier charge for failed delivery ${order.orderNumber}`,
-          actorEmail,
-        });
-      }
     }
 
     // 5. Delivered -> recognize sales revenue, set settlementStatus = pending (do NOT mark settled or paid automatically!)
@@ -541,13 +523,16 @@ router.patch(
 
     const customerMessageMap = {
       confirmed: "Your order has been confirmed by DEKOY.",
-      processing: "Your order is being prepared and packed.",
+      packed: "Your order has been packed and is ready for dispatch.",
+      processing: "Your order has been packed and is ready for dispatch.",
       shipped: `Your order has been shipped${order.courier?.provider ? ` via ${order.courier.provider}` : ""}.`,
       out_for_delivery: "Your parcel is out for delivery today.",
       delivered: "Your order has been delivered. Thank you for shopping with DEKOY.",
       delivery_failed: "Delivery attempt was unsuccessful. Our team will follow up.",
-      returning_to_origin: "Parcel is returning to our warehouse.",
+      returning_to_origin: "Parcel is returning to our studio.",
       returned_to_origin: "Returned parcel received at DEKOY studio.",
+      partially_returned: "Partial return recorded for your order.",
+      returned: "Your order return has been completed.",
       cancelled: "Your order has been cancelled.",
     };
 
@@ -697,7 +682,7 @@ router.post(
   })
 );
 
-// ---------- COD Payment Collection ----------
+// ---------- Simplified COD Mark as Paid (No Courier Settlement Required) ----------
 router.post(
   "/orders/:id/collect-payment",
   route(async (req, res) => {
@@ -706,39 +691,71 @@ router.post(
     }
     const parsed = z
       .object({
-        amountMinor: z.number().int().min(1),
+        amountMinor: z.number().int().min(1).optional(),
         method: z.string().trim().max(40).default("cod"),
         reference: z.string().trim().max(120).optional().default(""),
         note: z.string().trim().max(300).optional().default(""),
+        paidAt: z.string().optional(),
+        allowDiscrepancy: z.boolean().optional().default(false),
       })
-      .safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid payment collection" });
+      .safeParse(req.body || {});
+    if (!parsed.success) return res.status(400).json({ message: "Invalid payment details" });
 
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ message: "Order not found" });
     if (order.status === "cancelled" || order.status === "returned_to_origin") {
-      return res.status(400).json({ message: "Cannot collect payment on a cancelled or RTO order." });
+      return res.status(400).json({ message: "Cannot mark payment received on a cancelled or returned order." });
+    }
+    if (order.paymentStatus === "paid") {
+      return res.status(409).json({ message: "This order is already marked as Paid." });
     }
 
     const remainingPayable = Math.max(0, (order.totalMinor || 0) - (order.paymentCollectedMinor || 0));
-    if (parsed.data.amountMinor > remainingPayable) {
+    if (remainingPayable <= 0) {
+      return res.status(409).json({ message: "No outstanding balance remains on this order." });
+    }
+
+    const amountToRecord = parsed.data.amountMinor ?? remainingPayable;
+    if (amountToRecord > remainingPayable && !parsed.data.allowDiscrepancy) {
       return res.status(400).json({
-        message: `Collection exceeds outstanding payable balance (৳${Math.round(remainingPayable / 100)}).`,
+        message: `Received amount (৳${Math.round(amountToRecord / 100)}) exceeds expected payable balance (৳${Math.round(remainingPayable / 100)}). Confirm discrepancy to record.`,
+        expectedMinor: remainingPayable,
+        discrepancy: true,
       });
     }
 
     const actorEmail = req.admin?.email || "admin";
-    order.paymentCollectedMinor = (order.paymentCollectedMinor || 0) + parsed.data.amountMinor;
-    order.paymentCollectedAt = new Date();
+    const confirmedDate =
+      parsed.data.paidAt && !Number.isNaN(Date.parse(parsed.data.paidAt))
+        ? new Date(parsed.data.paidAt)
+        : new Date();
+
+    const hasDiscrepancy = amountToRecord !== remainingPayable;
+
+    order.paymentCollectedMinor = (order.paymentCollectedMinor || 0) + amountToRecord;
+    order.paymentCollectedAt = confirmedDate;
     if (parsed.data.reference) order.paymentReference = parsed.data.reference;
     order.paymentHistory.push({
-      amountMinor: parsed.data.amountMinor,
+      amountMinor: amountToRecord,
       method: parsed.data.method,
       reference: parsed.data.reference,
       note: parsed.data.note,
       recordedBy: actorEmail,
-      recordedAt: new Date(),
+      recordedAt: confirmedDate,
     });
+
+    if (hasDiscrepancy) {
+      order.paymentDiscrepancy = {
+        expectedMinor: remainingPayable,
+        receivedMinor: amountToRecord,
+        note:
+          parsed.data.note ||
+          `Received ৳${Math.round(amountToRecord / 100)} vs expected ৳${Math.round(remainingPayable / 100)}`,
+        flaggedAt: confirmedDate,
+        flaggedBy: actorEmail,
+      };
+    }
+
     order.paymentStatus = computePaymentStatus(
       order.totalMinor,
       order.paymentCollectedMinor,
@@ -749,10 +766,16 @@ router.post(
       previousStatus: order.status,
       status: order.status,
       paymentStatus: order.paymentStatus,
-      settlementStatus: order.settlementStatus,
-      note: `COD collected: ৳${Math.round(parsed.data.amountMinor / 100)}${parsed.data.reference ? ` (${parsed.data.reference})` : ""}`,
+      note: hasDiscrepancy
+        ? `Payment received: ৳${Math.round(amountToRecord / 100)} (Expected ৳${Math.round(remainingPayable / 100)} — discrepancy flagged)`
+        : `Payment received: ৳${Math.round(amountToRecord / 100)} (Marked as Paid)`,
+      customerNote:
+        order.paymentStatus === "paid"
+          ? "Your payment has been received. Thank you!"
+          : "",
       source: "admin",
       actorEmail,
+      changedAt: confirmedDate,
     });
 
     await order.save();
@@ -761,7 +784,7 @@ router.post(
       entityId: order._id.toString(),
       action: "collect_payment",
       actorEmail,
-      summary: `${order.orderNumber}: collected ${parsed.data.amountMinor} minor (${order.paymentStatus})`,
+      summary: `${order.orderNumber}: payment received ${amountToRecord} minor (${order.paymentStatus})${hasDiscrepancy ? " [discrepancy flagged]" : ""}`,
     }).catch(() => {});
 
     res.json({ ...order.toObject(), id: order._id.toString() });
@@ -892,10 +915,11 @@ router.post(
         amountMinor: z.number().int().min(1),
         method: z.enum(["cash", "bkash", "nagad", "bank", "other"]).default("bkash"),
         reference: z.string().trim().max(120).optional().default(""),
-        reason: z.string().trim().min(2).max(300),
+        reason: z.string().trim().max(300).optional().default("Customer refund"),
+        refundDate: z.string().optional(),
       })
       .safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid refund payload" });
+    if (!parsed.success) return res.status(400).json({ message: "Invalid refund details" });
 
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ message: "Order not found" });
@@ -915,13 +939,18 @@ router.post(
     if (!check.valid) return res.status(400).json({ message: check.message });
 
     const actorEmail = req.admin?.email || "admin";
+    const refundAt =
+      parsed.data.refundDate && !Number.isNaN(Date.parse(parsed.data.refundDate))
+        ? new Date(parsed.data.refundDate)
+        : new Date();
+
     order.refunds.push({
       amountMinor: parsed.data.amountMinor,
       method: parsed.data.method,
       reference: parsed.data.reference,
-      reason: parsed.data.reason,
+      reason: parsed.data.reason || "Customer refund",
       status: "completed",
-      refundedAt: new Date(),
+      refundedAt: refundAt,
       recordedBy: actorEmail,
     });
     order.refundMinor = (order.refundMinor || 0) + parsed.data.amountMinor;
@@ -930,9 +959,11 @@ router.post(
       previousStatus: order.status,
       status: order.status,
       paymentStatus: order.paymentStatus,
-      note: `Refund recorded: ৳${Math.round(parsed.data.amountMinor / 100)} via ${parsed.data.method} (${parsed.data.reason})`,
+      note: `Refund completed: ৳${Math.round(parsed.data.amountMinor / 100)} via ${parsed.data.method}${parsed.data.reason ? ` (${parsed.data.reason})` : ""}`,
+      customerNote: `Refund of ৳${Math.round(parsed.data.amountMinor / 100)} processed via ${parsed.data.method}.`,
       source: "admin",
       actorEmail,
+      changedAt: refundAt,
     });
     await order.save();
 
@@ -961,14 +992,9 @@ router.post(
   })
 );
 
-// ---------- One-Click Guided Cancel Order (Reverses Stock, Payment, Settlement & Premature Expenses) ----------
+// ---------- Simplified Guided Cancel Order (Pre-Shipment Only) ----------
 const quickCancelSchema = z.object({
-  reason: z.string().trim().max(300).optional().default("Cancelled by admin"),
-  incurredExpenseMinor: z.number().int().min(0).optional().default(0),
-  refundMethod: z
-    .enum(["cash", "bkash", "nagad", "rocket", "bank_transfer", "other"])
-    .optional()
-    .default("cash"),
+  reason: z.string().trim().min(2, "Cancellation reason is required").max(300),
 });
 
 router.post(
@@ -979,7 +1005,7 @@ router.post(
     }
     const parsed = quickCancelSchema.safeParse(req.body || {});
     if (!parsed.success) {
-      return res.status(400).json({ message: "Invalid cancellation details" });
+      return res.status(400).json({ message: "Please provide a cancellation reason." });
     }
 
     const order = await Order.findById(req.params.id);
@@ -991,7 +1017,7 @@ router.post(
     if (!PRE_SHIPMENT_STATUSES.has(order.status)) {
       return res.status(400).json({
         message:
-          "This order has already been shipped or delivered. Please use the Return button instead.",
+          "This order has already shipped. Use Mark as Returned after physical receipt instead of cancelling.",
       });
     }
 
@@ -999,7 +1025,7 @@ router.post(
     const actorEmail = req.admin?.email || "admin";
     let restockedUnits = 0;
 
-    // 1. Automatically release reserved inventory back to available stock
+    // 1. Release reserved inventory exactly once
     if (order.reservationState === "reserved" && !order.stockRestored) {
       for (const item of order.items || []) {
         const prod = await Product.findOneAndUpdate(
@@ -1032,7 +1058,7 @@ router.post(
           newStock,
           orderId: order._id,
           orderNumber: order.orderNumber,
-          note: `Auto-released on order cancellation (${parsed.data.reason})`,
+          note: `Released reservation on order cancellation (${parsed.data.reason})`,
           actorEmail,
         }).catch(() => {});
       }
@@ -1040,63 +1066,15 @@ router.post(
       order.stockRestored = true;
     }
 
-    // 2. Automatically refund any previously collected payment & clear settlements
-    const netCollectedMinor = Math.max(
-      0,
-      (order.paymentCollectedMinor || 0) - (order.refundMinor || 0)
+    // 2. Preserve accurate payment status — NEVER mark an unpaid cancelled order as Refunded!
+    order.paymentStatus = computePaymentStatus(
+      order.totalMinor,
+      order.paymentCollectedMinor,
+      order.refundMinor
     );
-    let autoRefundedMinor = 0;
-    if (netCollectedMinor > 0) {
-      autoRefundedMinor = netCollectedMinor;
-      order.refunds = order.refunds || [];
-      order.refunds.push({
-        amountMinor: autoRefundedMinor,
-        method: parsed.data.refundMethod,
-        reference: `CANCEL-${order.orderNumber}`,
-        reason: `Auto-reversed on order cancellation (${parsed.data.reason})`,
-        status: "completed",
-        refundedAt: new Date(),
-        recordedBy: actorEmail,
-      });
-      order.refundMinor = (order.refundMinor || 0) + autoRefundedMinor;
-    }
-    order.paymentStatus = computePaymentStatus(order);
-    order.settlements = [];
-    order.settledMinor = 0;
-    order.courierDeductionsMinor = 0;
     order.settlementStatus = "not_applicable";
 
-    // 3. Soft-reverse any premature auto-logged courier/settlement expenses for this unshipped order
-    const refRegex = new RegExp(
-      `^(FWD|RTO|SETT-DEL|SETT-COD)-${order.orderNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`
-    );
-    await FinancialEntry.updateMany(
-      { referenceNumber: { $regex: refRegex }, isDeleted: { $ne: true } },
-      {
-        $set: { isDeleted: true },
-        $push: {
-          auditHistory: {
-            action: "reverse",
-            actorEmail,
-            note: `Auto-reversed when unshipped order ${order.orderNumber} was cancelled`,
-          },
-        },
-      }
-    ).catch(() => {});
-
-    // Log actual incurred packaging/handling expense only if entered
-    if (parsed.data.incurredExpenseMinor > 0) {
-      await upsertBusinessCourierExpense({
-        referenceNumber: `CAN-${order.orderNumber}`,
-        title: `Cancellation Expense — ${order.orderNumber}`,
-        category: "Packaging",
-        amountMinor: parsed.data.incurredExpenseMinor,
-        description: `Incurred packaging/handling expense on cancelled order ${order.orderNumber}`,
-        actorEmail,
-      });
-    }
-
-    // 4. Finalize cancellation state & timeline
+    // 3. Finalize cancellation state & timeline
     order.status = "cancelled";
     order.returnStatus = "none";
     order.cancellation = {
@@ -1104,16 +1082,18 @@ router.post(
       cancelledAt: new Date(),
       cancelledBy: actorEmail,
       stageAtCancellation: prevStatus,
-      expenseMinor: parsed.data.incurredExpenseMinor,
+      expenseMinor: 0,
     };
     order.statusHistory.push({
       previousStatus: prevStatus,
       status: "cancelled",
       paymentStatus: order.paymentStatus,
-      settlementStatus: order.settlementStatus,
-      note: `Order cancelled (${parsed.data.reason}). Stock released: ${restockedUnits} unit(s)${autoRefundedMinor > 0 ? `, auto-refunded ৳${Math.round(autoRefundedMinor / 100)}` : ""}.`,
+      note: `Order cancelled (${parsed.data.reason}). Released ${restockedUnits} reserved unit(s).`,
+      customerNote: "Your order has been cancelled.",
+      reason: parsed.data.reason,
       source: "admin",
       actorEmail,
+      changedAt: new Date(),
     });
     await order.save();
 
@@ -1122,32 +1102,32 @@ router.post(
       entityId: order._id.toString(),
       action: "quick_cancel",
       actorEmail,
-      summary: `${order.orderNumber}: quick-cancelled (restocked ${restockedUnits}, refunded ${autoRefundedMinor} minor)`,
+      summary: `${order.orderNumber}: cancelled before shipment (released ${restockedUnits} units)`,
     }).catch(() => {});
 
     res.json({
       ...order.toObject(),
       id: order._id.toString(),
-      summary: {
-        restockedUnits,
-        autoRefundedMinor,
-        incurredExpenseMinor: parsed.data.incurredExpenseMinor,
-      },
+      summary: { restockedUnits },
     });
   })
 );
 
-// ---------- One-Click Guided Return (Restock / Write-off + Refund + Courier Expense Deduction) ----------
+// ---------- Simplified Return / RTO Processing (Physical Receipt + Per-Item Sellable/Damaged Inspection) ----------
 const quickReturnSchema = z.object({
-  reason: z.string().trim().max(300).optional().default("Customer returned order"),
-  condition: z.enum(["good", "damaged"]).default("good"),
-  forwardCourierChargeMinor: z.number().int().min(0).optional(),
-  returnCourierChargeMinor: z.number().int().min(0).optional(),
-  refundAmountMinor: z.number().int().min(0).optional(),
-  refundMethod: z
-    .enum(["cash", "bkash", "nagad", "rocket", "bank_transfer", "other"])
-    .optional()
-    .default("cash"),
+  reason: z.string().trim().min(2).max(300).default("Customer returned order"),
+  physicallyReceived: z.boolean().default(true),
+  condition: z.enum(["sellable", "damaged", "good"]).optional().default("sellable"),
+  items: z
+    .array(
+      z.object({
+        sku: z.string().min(1),
+        quantity: z.number().int().min(1),
+        condition: z.enum(["sellable", "damaged", "good"]),
+      })
+    )
+    .optional(),
+  note: z.string().trim().max(400).optional().default(""),
 });
 
 router.post(
@@ -1159,6 +1139,11 @@ router.post(
     const parsed = quickReturnSchema.safeParse(req.body || {});
     if (!parsed.success) {
       return res.status(400).json({ message: "Invalid return details" });
+    }
+    if (!parsed.data.physicallyReceived) {
+      return res.status(400).json({
+        message: "Items cannot be restocked until physical receipt is confirmed.",
+      });
     }
 
     const order = await Order.findById(req.params.id);
@@ -1172,44 +1157,64 @@ router.post(
     }
     if (PRE_SHIPMENT_STATUSES.has(order.status)) {
       return res.status(400).json({
-        message: "This order has not been shipped yet. Please use Cancel Order instead.",
+        message: "This order has not shipped yet. Use Cancel Order instead.",
       });
     }
 
     const prevStatus = order.status;
     const actorEmail = req.admin?.email || "admin";
     const isPostDelivery = prevStatus === "delivered" || prevStatus === "partially_returned";
-    const targetStatus = isPostDelivery ? "returned" : "returned_to_origin";
-    const condition = parsed.data.condition;
 
-    // 1. Complete inventory restock (good) OR write-off (damaged) — zero double-restocking
+    // Resolve requested items (supports both partial per-item returns and full order returns)
+    const requestedMap = new Map();
+    if (Array.isArray(parsed.data.items) && parsed.data.items.length > 0) {
+      for (const reqIt of parsed.data.items) {
+        requestedMap.set(reqIt.sku, {
+          quantity: reqIt.quantity,
+          condition: reqIt.condition === "good" ? "sellable" : reqIt.condition,
+        });
+      }
+    } else {
+      const defaultCond = parsed.data.condition === "good" ? "sellable" : parsed.data.condition;
+      for (const item of order.items || []) {
+        const rem = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
+        if (rem > 0) requestedMap.set(item.sku, { quantity: rem, condition: defaultCond });
+      }
+    }
+
     let restockedUnits = 0;
     let damagedUnits = 0;
-    let damageWriteOffMinor = 0;
     const returnItems = [];
 
     for (const item of order.items || []) {
-      const remainingQty = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
-      if (remainingQty <= 0) continue;
+      const reqEntry = requestedMap.get(item.sku);
+      if (!reqEntry) continue;
 
+      const remainingQty = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
+      const qtyToReturn = Math.min(remainingQty, reqEntry.quantity);
+      if (qtyToReturn <= 0) continue;
+
+      const isSellable = reqEntry.condition === "sellable";
       returnItems.push({
         productId: item.productId,
         productName: item.productName,
         sku: item.sku,
         size: item.size,
         color: item.color,
-        quantity: remainingQty,
+        quantity: qtyToReturn,
         unitPriceMinor: item.unitPriceMinor,
         unitCostMinor: item.unitCostMinor || 0,
-        condition,
-        restocked: condition === "good",
+        condition: isSellable ? "sellable" : "damaged",
+        restockedQty: isSellable ? qtyToReturn : 0,
+        inspectedAt: new Date(),
+        inspectedBy: actorEmail,
       });
 
-      if (condition === "good") {
+      if (isSellable) {
         const incUpdate =
           order.reservationState === "reserved"
-            ? { "variants.$.stock": remainingQty, "variants.$.reservedStock": -remainingQty }
-            : { "variants.$.stock": remainingQty };
+            ? { "variants.$.stock": qtyToReturn, "variants.$.reservedStock": -qtyToReturn }
+            : { "variants.$.stock": qtyToReturn };
         const prod = await Product.findOneAndUpdate(
           { _id: item.productId, "variants.sku": item.sku },
           { $inc: incUpdate },
@@ -1220,10 +1225,10 @@ router.post(
           variant.reservedStock = 0;
           await prod.save();
         }
-        const newStock = variant?.stock ?? remainingQty;
-        restockedUnits += remainingQty;
-        item.returnedQty = (item.returnedQty || 0) + remainingQty;
-        item.restockedQty = (item.restockedQty || 0) + remainingQty;
+        const newStock = variant?.stock ?? qtyToReturn;
+        restockedUnits += qtyToReturn;
+        item.returnedQty = (item.returnedQty || 0) + qtyToReturn;
+        item.restockedQty = (item.restockedQty || 0) + qtyToReturn;
 
         await InventoryMovement.create({
           productId: item.productId,
@@ -1232,20 +1237,20 @@ router.post(
           size: item.size,
           color: item.color,
           type: "return_restock",
-          quantityDelta: remainingQty,
+          quantityDelta: qtyToReturn,
           unitCostMinor: item.unitCostMinor || 0,
-          previousStock: Math.max(0, newStock - remainingQty),
+          previousStock: Math.max(0, newStock - qtyToReturn),
           newStock,
           orderId: order._id,
           orderNumber: order.orderNumber,
-          note: `Auto-restocked on ${targetStatus === "returned" ? "customer return" : "RTO"} (${parsed.data.reason})`,
+          note: `Physically received & inspected sellable — restocked (${parsed.data.reason})`,
           actorEmail,
         }).catch(() => {});
       } else {
         if (order.reservationState === "reserved") {
           const prod = await Product.findOneAndUpdate(
             { _id: item.productId, "variants.sku": item.sku },
-            { $inc: { "variants.$.reservedStock": -remainingQty } },
+            { $inc: { "variants.$.reservedStock": -qtyToReturn } },
             { new: true }
           );
           const variant = prod?.variants?.find((v) => v.sku === item.sku);
@@ -1254,9 +1259,9 @@ router.post(
             await prod.save();
           }
         }
-        damagedUnits += remainingQty;
-        item.returnedQty = (item.returnedQty || 0) + remainingQty;
-        damageWriteOffMinor += (item.unitCostMinor || 0) * remainingQty;
+        damagedUnits += qtyToReturn;
+        item.returnedQty = (item.returnedQty || 0) + qtyToReturn;
+        // Damaged items are NEVER added back to available stock!
 
         await InventoryMovement.create({
           productId: item.productId,
@@ -1264,150 +1269,88 @@ router.post(
           sku: item.sku,
           size: item.size,
           color: item.color,
-          type: "damage",
+          type: "damaged",
           quantityDelta: 0,
           unitCostMinor: item.unitCostMinor || 0,
           previousStock: 0,
           newStock: 0,
           orderId: order._id,
           orderNumber: order.orderNumber,
-          note: `Damaged return write-off (${parsed.data.reason})`,
+          note: `Physically received damaged — not restocked (${parsed.data.reason})`,
           actorEmail,
         }).catch(() => {});
       }
     }
 
-    order.stockRestored = true;
-    order.reservationState = "released";
-
-    if (damageWriteOffMinor > 0) {
-      await upsertBusinessCourierExpense({
-        referenceNumber: `WOFF-${order.orderNumber}`,
-        title: `Damaged Return Write-Off — ${order.orderNumber}`,
-        category: "Inventory Write-Off",
-        amountMinor: damageWriteOffMinor,
-        description: `Non-sellable returned inventory cost for ${order.orderNumber}`,
-        actorEmail,
-      });
+    if (returnItems.length === 0) {
+      return res.status(400).json({ message: "No eligible items remaining to return." });
     }
 
-    // 2. Automatically deduct Forward & Return Courier Charges as Business Operating Expenses
-    order.courier = order.courier || {};
-    const forwardMinor =
-      parsed.data.forwardCourierChargeMinor !== undefined
-        ? parsed.data.forwardCourierChargeMinor
-        : Number(order.courier.forwardChargeMinor || 0);
-    const returnMinor =
-      parsed.data.returnCourierChargeMinor !== undefined
-        ? parsed.data.returnCourierChargeMinor
-        : Number(order.courier.returnChargeMinor || 0);
+    const totalOrderedQty = (order.items || []).reduce((s, i) => s + (i.quantity || 0), 0);
+    const totalReturnedQty = (order.items || []).reduce((s, i) => s + (i.returnedQty || 0), 0);
+    const allItemsReturned = totalReturnedQty >= totalOrderedQty;
 
-    order.courier.forwardChargeMinor = forwardMinor;
-    order.courier.returnChargeMinor = returnMinor;
+    const targetStatus = !isPostDelivery
+      ? "returned_to_origin"
+      : allItemsReturned
+        ? "returned"
+        : "partially_returned";
 
-    if (forwardMinor > 0) {
-      await upsertBusinessCourierExpense({
-        referenceNumber: `FWD-${order.orderNumber}`,
-        title: `Forward Courier — ${order.orderNumber}`,
-        category: "Courier & Delivery",
-        amountMinor: forwardMinor,
-        description: `Forward courier charge on returned order ${order.orderNumber}`,
-        actorEmail,
-      });
-    }
-    if (returnMinor > 0) {
-      await upsertBusinessCourierExpense({
-        referenceNumber: `RTO-${order.orderNumber}`,
-        title: `Return Courier — ${order.orderNumber}`,
-        category: "Courier & Delivery",
-        amountMinor: returnMinor,
-        description: `Return courier charge for ${order.orderNumber}`,
-        actorEmail,
-      });
+    if (allItemsReturned) {
+      order.stockRestored = true;
+      order.reservationState = "released";
     }
 
-    // 3. Automatically process verified customer refund if payment was collected
-    const maxRefundableMinor = Math.max(
-      0,
-      (order.paymentCollectedMinor || 0) - (order.refundMinor || 0)
+    // Do NOT auto-mark a return as refunded before the refund actually happens!
+    order.paymentStatus = computePaymentStatus(
+      order.totalMinor,
+      order.paymentCollectedMinor,
+      order.refundMinor
     );
-    let refundedMinor = 0;
-    if (maxRefundableMinor > 0) {
-      refundedMinor =
-        parsed.data.refundAmountMinor !== undefined
-          ? Math.min(maxRefundableMinor, Math.max(0, parsed.data.refundAmountMinor))
-          : maxRefundableMinor;
-      if (refundedMinor > 0) {
-        order.refunds = order.refunds || [];
-        order.refunds.push({
-          amountMinor: refundedMinor,
-          method: parsed.data.refundMethod,
-          reference: `RET-${order.orderNumber}`,
-          reason: `Refund on return (${parsed.data.reason})`,
-          status: "completed",
-          refundedAt: new Date(),
-          recordedBy: actorEmail,
-        });
-        order.refundMinor = (order.refundMinor || 0) + refundedMinor;
-      }
-    }
-    order.paymentStatus = computePaymentStatus(order);
     if (!isPostDelivery) {
       order.settlementStatus = "not_applicable";
       order.failedDelivery = order.failedDelivery || {};
-      order.failedDelivery.rtoStatus = "received";
+      order.failedDelivery.rtoStatus = "inspected";
       order.failedDelivery.receivedAt = new Date();
       order.failedDelivery.inspectedAt = new Date();
-      order.failedDelivery.inspectionCondition = condition;
     }
 
-    // 4. Sync a completed ReturnRequest record so the Returns module stays consistent
-    let returnNumber = "";
-    if (returnItems.length > 0) {
-      returnNumber = await nextReturnNumber();
-      await ReturnRequest.create({
-        returnNumber,
-        orderId: order._id,
-        orderNumber: order.orderNumber,
-        customerName: order.customer?.fullName || "",
-        customerPhone: order.customer?.phone || "",
-        type: "full",
-        status: "completed",
-        reason: parsed.data.reason,
-        items: returnItems,
-        returnCourierChargeMinor: returnMinor,
-        refundAmountMinor: refundedMinor,
-        receivedAt: new Date(),
-        resolvedAt: new Date(),
-        inspection: {
-          condition,
-          inspectedBy: actorEmail,
-          inspectedAt: new Date(),
-          notes: `Processed via one-click Return (${condition})`,
+    const returnNumber = await nextReturnNumber();
+    await ReturnRequest.create({
+      returnNumber,
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      type: "return",
+      status: "completed",
+      reason: parsed.data.reason,
+      items: returnItems,
+      internalNotes: parsed.data.note,
+      receivedAt: new Date(),
+      createdBy: actorEmail,
+      statusHistory: [
+        {
+          previousStatus: "",
+          status: "completed",
+          note: `Return received & inspected (${restockedUnits} sellable restocked, ${damagedUnits} damaged).`,
+          actorEmail,
         },
-        statusHistory: [
-          {
-            previousStatus: "",
-            status: "completed",
-            note: `Completed via quick-return (${condition}). Courier expense: ৳${Math.round((forwardMinor + returnMinor) / 100)}.`,
-            actorEmail,
-          },
-        ],
-      }).catch(() => {});
-    }
+      ],
+    }).catch(() => {});
 
-    // 5. Update order status, timeline & audit log
     order.status = targetStatus;
     order.returnStatus = "completed";
-    const totalCourierExpenseMinor = forwardMinor + returnMinor;
     order.statusHistory.push({
       previousStatus: prevStatus,
       status: targetStatus,
       paymentStatus: order.paymentStatus,
-      settlementStatus: order.settlementStatus,
-      note: `Return completed (${condition}). ${restockedUnits > 0 ? `Restocked ${restockedUnits} unit(s). ` : ""}${damagedUnits > 0 ? `Damaged write-off ${damagedUnits} unit(s). ` : ""}${totalCourierExpenseMinor > 0 ? `Courier expense logged: ৳${Math.round(totalCourierExpenseMinor / 100)}. ` : ""}${refundedMinor > 0 ? `Refunded: ৳${Math.round(refundedMinor / 100)}.` : ""}`.trim(),
+      returnStatus: "completed",
+      note: `Return ${returnNumber} received & inspected (${parsed.data.reason}). ${restockedUnits > 0 ? `Restocked ${restockedUnits} sellable unit(s). ` : ""}${damagedUnits > 0 ? `${damagedUnits} damaged unit(s) not restocked.` : ""}`.trim(),
+      customerNote: allItemsReturned
+        ? "Your returned order has been received and processed."
+        : "Your partial return has been received and processed.",
       source: "admin",
       actorEmail,
+      changedAt: new Date(),
     });
     await order.save();
 
@@ -1416,7 +1359,7 @@ router.post(
       entityId: order._id.toString(),
       action: "quick_return",
       actorEmail,
-      summary: `${order.orderNumber}: quick-return (${targetStatus}, ${condition}, courier expense ${totalCourierExpenseMinor} minor, refunded ${refundedMinor} minor)`,
+      summary: `${order.orderNumber}: ${targetStatus} (${restockedUnits} restocked, ${damagedUnits} damaged)`,
     }).catch(() => {});
 
     res.json({
@@ -1425,13 +1368,8 @@ router.post(
       summary: {
         returnNumber,
         targetStatus,
-        condition,
         restockedUnits,
         damagedUnits,
-        forwardCourierChargeMinor: forwardMinor,
-        returnCourierChargeMinor: returnMinor,
-        totalCourierExpenseMinor,
-        refundedMinor,
       },
     });
   })
@@ -1640,17 +1578,6 @@ router.patch(
       });
     }
     await ret.save();
-
-    if (ret.returnCourierChargeMinor > 0 && (nextStatus === "received" || nextStatus === "completed")) {
-      await upsertBusinessCourierExpense({
-        referenceNumber: ret.returnNumber,
-        title: `Return Courier Charge — ${ret.returnNumber}`,
-        category: "Courier & Delivery",
-        amountMinor: ret.returnCourierChargeMinor,
-        description: `Return shipping expense for ${ret.orderNumber} (${ret.returnNumber})`,
-        actorEmail,
-      });
-    }
 
     await Order.updateOne({ _id: ret.orderId }, { $set: { returnStatus: nextStatus } }).catch(() => {});
 

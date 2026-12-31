@@ -29,6 +29,8 @@ export const checkoutApiPayloadSchema = guestCheckoutFormSchema.extend({
   idempotencyKey: z.string().min(8).max(128),
   discountCode: z.string().trim().max(40).optional(),
   deliveryMethod: z.string().trim().max(40).optional(),
+  saveAddress: z.boolean().optional(),
+  addressLabel: z.string().trim().max(40).optional(),
   items: z.array(checkoutLineSchema).min(1, "Your shopping bag is empty"),
 });
 

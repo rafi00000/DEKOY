@@ -4,11 +4,14 @@ export interface ImageLoaderParams {
   quality?: number;
 }
 
+const LOCAL_STUDIO_WEBP_RE = /^(\/images\/[^/?#]+?)(?<!-sm)(?<!-md)\.webp$/i;
+
 /**
  * Custom Next.js image loader supporting:
- * 1. Local static assets (/brand/..., /images/...)
- * 2. Cloudinary public_ids (e.g. "dekoy/hero/autumn-01")
- * 3. Absolute HTTPS URLs (Unsplash placeholders or full Cloudinary URLs)
+ * 1. Local studio WebP assets (/images/*.webp) with responsive -sm (480w) and -md (828w) variants
+ * 2. Local static brand assets (/brand/...)
+ * 3. Cloudinary public_ids (e.g. "dekoy/hero/autumn-01") with f_auto,q_auto,c_limit,w_...
+ * 4. Absolute HTTPS URLs (full Cloudinary or Unsplash URLs)
  */
 export function buildImageUrl(
   src: string,
@@ -16,7 +19,16 @@ export function buildImageUrl(
   quality: number | "auto" = "auto"
 ): string {
   if (!src) return "/brand/dekoy-mark.png";
-  if (src.startsWith("/")) return src;
+  if (src.startsWith("/")) {
+    if (width) {
+      const match = LOCAL_STUDIO_WEBP_RE.exec(src);
+      if (match) {
+        if (width <= 480) return `${match[1]}-sm.webp`;
+        if (width <= 828) return `${match[1]}-md.webp`;
+      }
+    }
+    return src;
+  }
 
   if (src.startsWith("http://") || src.startsWith("https://")) {
     if (src.includes("res.cloudinary.com") && src.includes("/image/upload/")) {

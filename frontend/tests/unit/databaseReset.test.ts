@@ -232,6 +232,15 @@ async function buildIsolatedTestHarness(overrides: {
     Counter: createMockModel("counters", [
       { _id: "cnt_1", key: "order", seq: 10002 },
     ]),
+    Customer: createMockModel("customers", [
+      { _id: "cust_1", customerCode: "CUS-10001", email: "buyer@example.com", phone: "01711223344" },
+    ]),
+    CustomerSession: createMockModel("customersessions", [
+      { _id: "csess_1", customerId: "cust_1", tokenHash: "hash_1" },
+    ]),
+    CustomerAuthToken: createMockModel("customerauthtokens", [
+      { _id: "ctok_1", customerId: "cust_1", type: "email_verification", tokenHash: "thash_1" },
+    ]),
     Media: createMockModel("media", [
       { _id: "m_1", publicId: "dekoy/hero/winter-banner-1", url: "https://res.cloudinary.com/demo/image/upload/dekoy/hero/winter-banner-1.jpg" },
       { _id: "m_2", publicId: "dekoy/products/hoodie-front", url: "https://res.cloudinary.com/demo/image/upload/dekoy/products/hoodie-front.jpg" },
@@ -406,7 +415,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       env: h.devEnv,
       conn: h.conn,
     });
-    expect(preOverview.totalRecords).toBe(13);
+    expect(preOverview.totalRecords).toBe(16);
     expect(preOverview.databaseName).toBe("dekoy_isolated_test_db");
 
     const idempotencyKey = "idem-fresh-start-001";
@@ -422,7 +431,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
     });
 
     expect(result.ok).toBe(true);
-    expect(result.totalDeletedCount).toBe(13);
+    expect(result.totalDeletedCount).toBe(16);
     expect(result.storeEpoch).toBe(2);
     expect(h.dropDatabaseSpy).not.toHaveBeenCalled();
 

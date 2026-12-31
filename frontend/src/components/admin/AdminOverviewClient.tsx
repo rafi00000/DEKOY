@@ -17,7 +17,6 @@ import {
   Banknote,
   CheckCircle2,
   Clock,
-  Loader2,
   Package,
   Percent,
   Plus,
@@ -31,6 +30,7 @@ import {
   type DatePreset,
   type DateRangeValue,
 } from "@/components/admin/DateRangeFilter";
+import { LoadingSpinner } from "@/components/motion/LoadingSpinner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/money";
@@ -164,7 +164,13 @@ export function AdminOverviewClient({
             onChange={handleRangeChange}
             loading={loading}
           />
-          {loading && <Loader2 className="size-4 animate-spin text-bottle" />}
+          {loading && (
+            <LoadingSpinner
+              size="sm"
+              label="Refreshing business metrics"
+              className="text-bottle"
+            />
+          )}
         </div>
       </div>
 

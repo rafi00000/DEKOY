@@ -6,11 +6,6 @@ import {
   FALLBACK_SITE_SETTINGS,
 } from "@/data/fallbackCatalog";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
-import { connectToDatabase, isDatabaseConfigured } from "@/lib/mongodb";
-import { CategoryModel } from "@/models/Category";
-import { CollectionModel } from "@/models/Collection";
-import { ProductModel } from "@/models/Product";
-import { SiteSettingsModel } from "@/models/SiteSettings";
 import type {
   CategoryDTO,
   CollectionDTO,
@@ -20,7 +15,20 @@ import type {
 
 export const CATALOG_CACHE_TAG = "catalog";
 
+interface CatalogPayload {
+  categories: CategoryDTO[];
+  collections: CollectionDTO[];
+  products: ProductDTO[];
+  settings: SiteSettingsDTO;
+}
+
+const MEM_TTL_MS = 30_000;
+let memCatalog: { data: CatalogPayload; expiresAt: number } | null = null;
+let inflightCatalog: Promise<CatalogPayload> | null = null;
+
 export function revalidateCatalogCache() {
+  memCatalog = null;
+  inflightCatalog = null;
   revalidateTag(CATALOG_CACHE_TAG, { expire: 0 });
   revalidatePath("/");
   revalidatePath("/shop");
@@ -28,7 +36,7 @@ export function revalidateCatalogCache() {
   revalidatePath("/checkout");
 }
 
-async function fetchCatalogFromSource() {
+async function fetchCatalogFromSource(): Promise<CatalogPayload> {
   if (isBackendApiConfigured()) {
     try {
       const base = getBackendApiUrl();
@@ -44,7 +52,9 @@ async function fetchCatalogFromSource() {
           catRes.json() as Promise<CategoryDTO[]>,
           colRes.json() as Promise<CollectionDTO[]>,
           prodRes.json() as Promise<ProductDTO[]>,
-          setRes.ok ? (setRes.json() as Promise<SiteSettingsDTO>) : Promise.resolve(FALLBACK_SITE_SETTINGS),
+          setRes.ok
+            ? (setRes.json() as Promise<SiteSettingsDTO>)
+            : Promise.resolve(FALLBACK_SITE_SETTINGS),
         ]);
 
         // Live backend responded cleanly: return actual MongoDB state (including empty store after reset)
@@ -63,6 +73,8 @@ async function fetchCatalogFromSource() {
     }
   }
 
+  // Lazy-load Mongoose only when running without the separate Express backend
+  const { connectToDatabase, isDatabaseConfigured } = await import("@/lib/mongodb");
   if (!isDatabaseConfigured()) {
     return {
       categories: FALLBACK_CATEGORIES,
@@ -71,6 +83,14 @@ async function fetchCatalogFromSource() {
       settings: FALLBACK_SITE_SETTINGS,
     };
   }
+
+  const [{ CategoryModel }, { CollectionModel }, { ProductModel }, { SiteSettingsModel }] =
+    await Promise.all([
+      import("@/models/Category"),
+      import("@/models/Collection"),
+      import("@/models/Product"),
+      import("@/models/SiteSettings"),
+    ]);
 
   await connectToDatabase();
   const [rawCats, rawCols, rawProds, rawSettings] = await Promise.all([
@@ -154,11 +174,29 @@ async function fetchCatalogFromSource() {
   return { categories, collections, products, settings };
 }
 
-const getCachedCatalog = unstable_cache(
+const getNextCachedCatalog = unstable_cache(
   fetchCatalogFromSource,
   ["dekoy-public-catalog"],
   { tags: [CATALOG_CACHE_TAG], revalidate: 60 }
 );
+
+async function getCachedCatalog(): Promise<CatalogPayload> {
+  const now = Date.now();
+  if (memCatalog && memCatalog.expiresAt > now) {
+    return memCatalog.data;
+  }
+  if (!inflightCatalog) {
+    inflightCatalog = getNextCachedCatalog()
+      .then((data) => {
+        memCatalog = { data, expiresAt: Date.now() + MEM_TTL_MS };
+        return data;
+      })
+      .finally(() => {
+        inflightCatalog = null;
+      });
+  }
+  return inflightCatalog;
+}
 
 export async function getCategories(): Promise<CategoryDTO[]> {
   const { categories, products } = await getCachedCatalog();

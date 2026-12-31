@@ -16,12 +16,14 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
+  const body = await request.json().catch(() => undefined);
   return proxyAdminRequest(`/admin/categories/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    body,
     revalidateCatalog: true,
   });
 }

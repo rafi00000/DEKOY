@@ -38,7 +38,7 @@ const PROTECTED_MEDIA_PATTERNS = [
 ];
 
 function buildAllowlist(models) {
-  return [
+  const list = [
     { key: "products", label: "Products & Variants", model: models.Product },
     { key: "categories", label: "Categories & Subcategories", model: models.Category },
     { key: "collections", label: "Collections", model: models.Collection },
@@ -49,8 +49,30 @@ function buildAllowlist(models) {
     { key: "shareholders", label: "Shareholders & Ownership Records", model: models.Shareholder },
     { key: "coupons", label: "Discounts & Coupons", model: models.Coupon },
     { key: "heroslides", label: "Hero Banners & CMS Slides", model: models.HeroSlide },
-    { key: "counters", label: "Order & Return Sequence Counters", model: models.Counter },
+    { key: "counters", label: "Order, Customer & Return Sequence Counters", model: models.Counter },
   ];
+  if (models.Customer) {
+    list.push({
+      key: "customers",
+      label: "Customer Accounts, Addresses & Wishlists",
+      model: models.Customer,
+    });
+  }
+  if (models.CustomerSession) {
+    list.push({
+      key: "customersessions",
+      label: "Customer Active Sessions",
+      model: models.CustomerSession,
+    });
+  }
+  if (models.CustomerAuthToken) {
+    list.push({
+      key: "customerauthtokens",
+      label: "Customer Verification & Reset Tokens",
+      model: models.CustomerAuthToken,
+    });
+  }
+  return list;
 }
 
 function getDefaultSiteSettings(nextEpoch = 1) {

@@ -1,7 +1,10 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { CheckCircle2, Clock, MapPin, PackageSearch } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
+import { Clock, MapPin, PackageSearch } from "lucide-react";
+import { SuccessCheckmark } from "@/components/motion/SuccessCheckmark";
+import { DEKOY_EASE, MOTION_DURATIONS } from "@/lib/motionPresets";
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/money";
 import type { OrderReceiptDTO } from "@/services/commerce/types";
@@ -31,10 +34,11 @@ function parseLastOrder(
 
 const CUSTOMER_STATUS_LABELS: Record<string, string> = {
   pending: "Order Placed — Awaiting Confirmation",
-  confirmed: "Order Confirmed",
-  processing: "Preparing Your Order",
+  confirmed: "Confirmed",
+  packed: "Packed",
+  processing: "Packed",
   shipped: "Shipped",
-  out_for_delivery: "Out for Delivery",
+  out_for_delivery: "Shipped",
   delivered: "Delivered",
   cancelled: "Cancelled",
   delivery_failed: "Delivery Attempt Unsuccessful",
@@ -51,6 +55,7 @@ export function OrderConfirmationView({
   initialOrder: OrderReceiptDTO | null;
   orderNumber: string;
 }) {
+  const prefersReducedMotion = useReducedMotion();
   const rawSessionOrder = useSyncExternalStore(
     noopSubscribe,
     readRawLastOrder,
@@ -93,11 +98,17 @@ export function OrderConfirmationView({
 
   return (
     <div className="page-container py-10 md:py-16">
-      <div className="mx-auto max-w-2xl rounded-[20px] border border-line bg-surface p-6 shadow-[var(--shadow-subtle)] sm:p-10">
+      <motion.div
+        initial={prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{
+          duration: prefersReducedMotion ? 0.01 : MOTION_DURATIONS.sectionReveal,
+          ease: DEKOY_EASE,
+        }}
+        className="mx-auto max-w-2xl rounded-[20px] border border-line bg-surface p-6 shadow-[var(--shadow-subtle)] sm:p-10"
+      >
         <div className="flex flex-col items-center text-center">
-          <div className="flex size-14 items-center justify-center rounded-full bg-sage text-forest">
-            <CheckCircle2 className="size-7" />
-          </div>
+          <SuccessCheckmark size={64} label="Order placed successfully" />
           <p className="eyebrow mt-4 text-bottle">Order Placed Successfully</p>
           <h1 className="section-heading mt-2 text-2xl sm:text-4xl">
             Thank you, {order.customer.fullName}
@@ -114,8 +125,12 @@ export function OrderConfirmationView({
 
           {order.status === "pending" && (
             <p className="mt-2.5 max-w-md text-xs leading-relaxed text-ink-muted">
-              Your order has been received and is pending verification. Our team may reach out
-              by phone shortly to confirm delivery details before dispatch.
+              Your Cash on Delivery order has been placed and is awaiting confirmation.
+              Payment of{" "}
+              <span className="font-semibold text-charcoal">
+                {formatMoney(order.totalMinor)}
+              </span>{" "}
+              will be collected upon delivery.
             </p>
           )}
         </div>
@@ -185,7 +200,7 @@ export function OrderConfirmationView({
             Continue Shopping
           </Button>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

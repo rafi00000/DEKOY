@@ -28,6 +28,7 @@ export interface OrderReceiptDTO {
     phone: string;
     phoneMasked?: string;
     altPhone?: string;
+    email?: string;
     district?: string;
     area?: string;
     addressLine1: string;
@@ -35,6 +36,7 @@ export interface OrderReceiptDTO {
     deliveryNote?: string;
   };
   deliveryZoneName?: string;
+  deliveryEstimatedDays?: string;
   items: OrderItemReceipt[];
   subtotalMinor: number;
   discountCode?: string | null;
@@ -69,6 +71,9 @@ export interface OrderReceiptDTO {
 }
 
 export interface CommerceAdapter {
-  createOrder(payload: CheckoutApiPayload): Promise<OrderReceiptDTO>;
+  createOrder(
+    payload: CheckoutApiPayload,
+    customerToken?: string | null
+  ): Promise<OrderReceiptDTO>;
   getOrder(orderNumber: string): Promise<OrderReceiptDTO | null>;
 }

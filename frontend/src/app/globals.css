@@ -256,6 +256,14 @@ button,
       transform: scale(1.04);
     }
 
+    .hover-pdp-zoom {
+      transition: transform var(--dur-media) var(--ease-calm),
+        opacity var(--dur-crossfade) var(--ease-calm);
+    }
+    .group\/pdp-stage:hover .hover-pdp-zoom {
+      transform: scale(1.03);
+    }
+
     .hover-media-secondary {
       opacity: 0;
       transition: transform var(--dur-media) var(--ease-calm),
@@ -282,6 +290,118 @@ button,
   transform: translateY(10px);
 }
 
+/* Pre-hydration Deep Forest welcome curtain (ONLY on first-session "/" visit) */
+@keyframes dekoy-welcome-failsafe {
+  0%,
+  82% {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  100% {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+html[data-dekoy-welcome="pending"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background-color: #003d2e;
+  animation: dekoy-welcome-failsafe 1.6s linear forwards;
+}
+
+/* Gentle storefront reveal as welcome overlay departs */
+@keyframes dekoy-storefront-settle {
+  from {
+    opacity: 0.92;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+html[data-dekoy-welcome="revealing"] main {
+  animation: dekoy-storefront-settle 360ms var(--ease-calm) both;
+}
+
+/* Minimal CSS spinner */
+@keyframes dekoy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dekoy-spinner {
+  animation: dekoy-spin 720ms linear infinite;
+}
+
+/* GPU-composited Welcome intro animations (opacity + transform only) */
+@keyframes dekoy-welcome-logo-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.dekoy-welcome-logo {
+  animation: dekoy-welcome-logo-in 400ms var(--ease-calm) both;
+}
+
+@keyframes dekoy-welcome-line-in {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.dekoy-welcome-line {
+  animation: dekoy-welcome-line-in 320ms var(--ease-calm) 180ms both;
+}
+
+/* GPU-composited Hero slide copy transition (only on subsequent slides) */
+@keyframes dekoy-hero-copy-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.dekoy-hero-copy-in {
+  animation: dekoy-hero-copy-in var(--dur-hero-text) var(--ease-calm) both;
+}
+
+/* Subtle Warm Ivory / Soft Sage GPU-composited skeleton pulse (opacity-only, zero repaints) */
+@keyframes dekoy-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.dekoy-skeleton {
+  background-color: var(--bg-subtle);
+  animation: dekoy-skeleton-pulse 1.85s var(--ease-calm) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -292,6 +412,17 @@ button,
   .reveal[data-hidden="true"] {
     opacity: 1;
     transform: none;
+  }
+  .dekoy-skeleton {
+    animation: none;
+    background-image: none;
+  }
+  .dekoy-spinner {
+    animation: none;
+    opacity: 0.7;
+  }
+  html[data-dekoy-welcome="pending"] body::before {
+    display: none;
   }
   *,
   *::before,

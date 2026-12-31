@@ -106,7 +106,7 @@ function computeFinancialSummary(orders, financialEntries) {
     } else if (st === "confirmed") {
       confirmedOrders += 1;
       pendingOrders += 1;
-    } else if (st === "processing") {
+    } else if (st === "packed" || st === "processing") {
       processingOrders += 1;
       pendingOrders += 1;
     } else if (st === "shipped" || st === "out_for_delivery") {

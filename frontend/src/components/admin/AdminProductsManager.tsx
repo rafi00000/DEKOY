@@ -15,7 +15,7 @@ import { toast } from "sonner";
 import { buildImageUrl } from "@/lib/imageLoader";
 import { formatMoney } from "@/lib/money";
 import { slugify } from "@/lib/utils";
-import { ImageUploaderField } from "@/components/admin/ImageUploaderField";
+import { MultiProductImageUploader } from "@/components/admin/MultiProductImageUploader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -96,6 +96,7 @@ export function AdminProductsManager({
   const [shortDescription, setShortDescription] = useState("");
   const [description, setDescription] = useState("");
   const [images, setImages] = useState<string[]>([""]);
+  const [imagesBusy, setImagesBusy] = useState(false);
   const [composition, setComposition] = useState("");
   const [fit, setFit] = useState("");
   const [careText, setCareText] = useState("");
@@ -576,48 +577,14 @@ export function AdminProductsManager({
           </div>
         )}
 
-        {/* Multiple Images */}
-        <div className="space-y-3 rounded-2xl border border-line bg-ivory p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-semibold text-charcoal">
-              Product Images ({images.length})
-            </p>
-            <Button
-              type="button"
-              variant="brand-outline"
-              size="pill-sm"
-              onClick={() => setImages([...images, ""])}
-            >
-              <Plus className="size-3.5" />
-              Add Image
-            </Button>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {images.map((img, idx) => (
-              <div key={idx} className="relative rounded-xl border border-line bg-surface p-3">
-                <ImageUploaderField
-                  label={idx === 0 ? "Primary Image (3:4)" : `Gallery Image #${idx + 1}`}
-                  value={img}
-                  onChange={(val) =>
-                    setImages(images.map((item, i) => (i === idx ? val : item)))
-                  }
-                  aspect="portrait"
-                />
-                {images.length > 1 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => setImages(images.filter((_, i) => i !== idx))}
-                    className="absolute top-2 right-2 text-destructive"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+        {/* Multi-Image Drag-and-Drop Optimizer & Gallery */}
+        <MultiProductImageUploader
+          key={editing === "new" ? "new-product" : editing?.id ?? "prod-gallery"}
+          images={images}
+          onChange={setImages}
+          onBusyChange={setImagesBusy}
+          preset="product"
+        />
 
         {/* Descriptions & Fabric/Care */}
         <div className="grid gap-4 sm:grid-cols-2">
@@ -686,12 +653,12 @@ export function AdminProductsManager({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="p-model">Model Info</Label>
+            <Label htmlFor="p-model">Garment Fit / Sizing Note</Label>
             <Input
               id="p-model"
               value={modelInfo}
               onChange={(e) => setModelInfo(e.target.value)}
-              placeholder="Model is 5'11 wearing M"
+              placeholder="e.g. Relaxed fit — Size M chest 40 in"
             />
           </div>
         </div>
@@ -945,8 +912,12 @@ export function AdminProductsManager({
           <Button type="button" variant="brand-outline" size="pill" onClick={() => setEditing(null)}>
             Cancel
           </Button>
-          <Button type="submit" disabled={saving} variant="brand" size="pill">
-            {saving ? "Saving..." : "Save Product"}
+          <Button type="submit" disabled={saving || imagesBusy} variant="brand" size="pill">
+            {imagesBusy
+              ? "Waiting for image uploads..."
+              : saving
+                ? "Saving..."
+                : "Save Product"}
           </Button>
         </div>
       </form>

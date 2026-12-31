@@ -1,17 +1,12 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { getImageProps } from "next/image";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { HeroCopy } from "@/components/hero/HeroCopy";
 import { HeroFallback } from "@/components/hero/HeroFallback";
 import { cn } from "@/lib/utils";
 import type { HeroSettingsDTO, HeroSlideDTO } from "@/types/storefront";
-
-const HeroCopy = dynamic(
-  () => import("@/components/hero/HeroCopy").then((m) => m.HeroCopy),
-  { ssr: true }
-);
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const MOBILE_QUERY = "(max-width: 767px)";
@@ -153,7 +148,7 @@ export function HeroCarousel({
 
               {multi && (
                 <div className="mt-7 flex items-center gap-3">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-0.5">
                     {slides.map((s, i) => (
                       <button
                         key={s.id}
@@ -161,13 +156,18 @@ export function HeroCarousel({
                         aria-label={`Go to slide ${i + 1}`}
                         aria-current={i === activeIndex ? "true" : undefined}
                         onClick={() => goTo(i)}
-                        className={cn(
-                          "h-2 rounded-full transition-all duration-300",
-                          i === activeIndex
-                            ? "w-7 bg-bottle"
-                            : "w-2 bg-charcoal/25 hover:bg-bottle/60"
-                        )}
-                      />
+                        className="flex min-h-10 min-w-7 items-center justify-center px-1"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "block h-2 rounded-full transition-opacity duration-200",
+                            i === activeIndex
+                              ? "w-7 bg-bottle opacity-100"
+                              : "w-2 bg-charcoal opacity-25 hover:opacity-60"
+                          )}
+                        />
+                      </button>
                     ))}
                   </div>
 
@@ -314,7 +314,7 @@ export function HeroCarousel({
       {multi && (
         <>
           <div className="absolute right-4 bottom-4 z-20 flex items-center gap-2 sm:right-6 sm:bottom-6">
-            <div className="flex items-center gap-1.5 rounded-full bg-forest/65 px-3 py-1.5 backdrop-blur-sm">
+            <div className="flex items-center gap-0.5 rounded-full bg-forest/65 px-2 py-0.5 backdrop-blur-sm">
               {slides.map((s, i) => (
                 <button
                   key={s.id}
@@ -322,11 +322,18 @@ export function HeroCarousel({
                   aria-label={`Go to slide ${i + 1}`}
                   aria-current={i === activeIndex ? "true" : undefined}
                   onClick={() => goTo(i)}
-                  className={cn(
-                    "h-2 rounded-full transition-all duration-300",
-                    i === activeIndex ? "w-6 bg-ivory" : "w-2 bg-ivory/45 hover:bg-ivory/75"
-                  )}
-                />
+                  className="flex min-h-10 min-w-7 items-center justify-center px-1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "block h-2 rounded-full transition-opacity duration-200",
+                      i === activeIndex
+                        ? "w-6 bg-ivory opacity-100"
+                        : "w-2 bg-ivory opacity-45 hover:opacity-75"
+                    )}
+                  />
+                </button>
               ))}
               {!isMobile && settings.autoplayEnabled && !reducedMotion && (
                 <button
@@ -410,6 +417,10 @@ function HeroSlidePicture({
       <img
         {...mobile}
         alt={slide.imageAlt || slide.heading}
+        width={1080}
+        height={1350}
+        fetchPriority={priority ? "high" : "auto"}
+        decoding={priority ? "sync" : "async"}
         className="absolute inset-0 h-full w-full object-cover"
         style={{ objectPosition: mobilePos }}
       />
@@ -429,6 +440,10 @@ function HeroSlidePicture({
       <img
         {...desktop}
         alt={slide.imageAlt || slide.heading}
+        width={1200}
+        height={900}
+        fetchPriority={priority ? "high" : "auto"}
+        decoding={priority ? "sync" : "async"}
         className="absolute inset-0 h-full w-full object-cover"
         style={{ objectPosition: forceViewport === "mobile" ? mobilePos : desktopPos }}
       />

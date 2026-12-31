@@ -1,14 +1,19 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { Manrope, Noto_Sans_Bengali } from "next/font/google";
 import "./globals.css";
+import { NavigationProgress } from "@/components/motion/NavigationProgress";
+import { WelcomeAnimation } from "@/components/motion/WelcomeAnimation";
 import { Toaster } from "@/components/ui/sonner";
 import { SITE_CONFIG } from "@/config/site";
 import { cn } from "@/lib/utils";
 
+const WELCOME_BOOTSTRAP_SCRIPT =
+  `(function(){try{if(location.pathname==="/"&&!sessionStorage.getItem("dekoy:welcome-seen")&&!matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.dataset.dekoyWelcome="pending";}}catch(e){}})();`;
+
 const manrope = Manrope({
   variable: "--app-font-sans",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
   display: "swap",
 });
 
@@ -54,6 +59,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       data-scroll-behavior="smooth"
       className={cn(
         manrope.variable,
@@ -61,7 +67,16 @@ export default function RootLayout({
         "h-full font-sans antialiased"
       )}
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: WELCOME_BOOTSTRAP_SCRIPT }}
+        />
+      </head>
       <body className="flex min-h-svh flex-col bg-ivory text-charcoal">
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
+        <WelcomeAnimation />
         {children}
         <Toaster
           position="bottom-right"

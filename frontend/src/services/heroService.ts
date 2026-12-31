@@ -1,12 +1,19 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { FALLBACK_HERO_SETTINGS, FALLBACK_HERO_SLIDES } from "@/data/fallbackCatalog";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
-import { connectToDatabase, isDatabaseConfigured } from "@/lib/mongodb";
-import { HeroSettingsModel } from "@/models/HeroSettings";
-import { HeroSlideModel, type HeroSlideDocument } from "@/models/HeroSlide";
+import type { HeroSlideDocument } from "@/models/HeroSlide";
 import type { HeroSettingsDTO, HeroSlideDTO } from "@/types/storefront";
 
 export const HERO_CACHE_TAG = "hero";
+
+interface RawHeroPayload {
+  slides: HeroSlideDTO[];
+  settings: HeroSettingsDTO;
+}
+
+const MEM_TTL_MS = 30_000;
+let memHero: { data: RawHeroPayload; expiresAt: number } | null = null;
+let inflightHero: Promise<RawHeroPayload> | null = null;
 
 function toSlideDTO(doc: HeroSlideDocument): HeroSlideDTO {
   return {
@@ -78,10 +85,7 @@ export function computeNextHeroRevalidateSeconds(
   return Math.max(5, Math.min(maxTtlSeconds, diffSec));
 }
 
-async function fetchHeroFromSource(): Promise<{
-  slides: HeroSlideDTO[];
-  settings: HeroSettingsDTO;
-}> {
+async function fetchHeroFromSource(): Promise<RawHeroPayload> {
   if (isBackendApiConfigured()) {
     try {
       const res = await fetch(`${getBackendApiUrl()}/hero`, {
@@ -104,12 +108,18 @@ async function fetchHeroFromSource(): Promise<{
     }
   }
 
+  const { connectToDatabase, isDatabaseConfigured } = await import("@/lib/mongodb");
   if (!isDatabaseConfigured()) {
     return {
       slides: FALLBACK_HERO_SLIDES,
       settings: FALLBACK_HERO_SETTINGS,
     };
   }
+
+  const [{ HeroSettingsModel }, { HeroSlideModel }] = await Promise.all([
+    import("@/models/HeroSettings"),
+    import("@/models/HeroSlide"),
+  ]);
 
   await connectToDatabase();
   const [rawSlides, rawSettings] = await Promise.all([
@@ -141,16 +151,31 @@ async function fetchHeroFromSource(): Promise<{
   };
 }
 
-const getCachedRawHero = unstable_cache(
+const getNextCachedRawHero = unstable_cache(
   fetchHeroFromSource,
   ["dekoy-public-hero"],
   { tags: [HERO_CACHE_TAG], revalidate: 60 }
 );
 
-export async function getPublishedHeroData(): Promise<{
-  slides: HeroSlideDTO[];
-  settings: HeroSettingsDTO;
-}> {
+async function getCachedRawHero(): Promise<RawHeroPayload> {
+  const now = Date.now();
+  if (memHero && memHero.expiresAt > now) {
+    return memHero.data;
+  }
+  if (!inflightHero) {
+    inflightHero = getNextCachedRawHero()
+      .then((data) => {
+        memHero = { data, expiresAt: Date.now() + MEM_TTL_MS };
+        return data;
+      })
+      .finally(() => {
+        inflightHero = null;
+      });
+  }
+  return inflightHero;
+}
+
+export async function getPublishedHeroData(): Promise<RawHeroPayload> {
   const { slides, settings } = await getCachedRawHero();
   if (!settings.isEnabled) {
     return { slides: [], settings };
@@ -161,10 +186,7 @@ export async function getPublishedHeroData(): Promise<{
   };
 }
 
-export async function getAdminHeroData(backendToken?: string): Promise<{
-  slides: HeroSlideDTO[];
-  settings: HeroSettingsDTO;
-}> {
+export async function getAdminHeroData(backendToken?: string): Promise<RawHeroPayload> {
   if (isBackendApiConfigured() && backendToken) {
     const res = await fetch(`${getBackendApiUrl()}/admin/hero/slides`, {
       headers: { Authorization: `Bearer ${backendToken}` },
@@ -173,11 +195,15 @@ export async function getAdminHeroData(backendToken?: string): Promise<{
     if (!res.ok) {
       throw new Error(`Backend returned ${res.status}`);
     }
-    return (await res.json()) as {
-      slides: HeroSlideDTO[];
-      settings: HeroSettingsDTO;
-    };
+    return (await res.json()) as RawHeroPayload;
   }
+
+  const [{ connectToDatabase }, { HeroSettingsModel }, { HeroSlideModel }] =
+    await Promise.all([
+      import("@/lib/mongodb"),
+      import("@/models/HeroSettings"),
+      import("@/models/HeroSlide"),
+    ]);
 
   await connectToDatabase();
   const [rawSlides, rawSettings] = await Promise.all([
@@ -208,6 +234,8 @@ export async function getAdminHeroData(backendToken?: string): Promise<{
 }
 
 export function revalidateHeroCache() {
+  memHero = null;
+  inflightHero = null;
   revalidateTag(HERO_CACHE_TAG, { expire: 0 });
   revalidatePath("/");
 }

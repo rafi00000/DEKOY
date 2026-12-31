@@ -39,11 +39,9 @@ export const FALLBACK_HERO_SLIDES: HeroSlideDTO[] = [
   {
     id: "fallback-slide-1",
     internalName: "Menswear Core Launch",
-    desktopImage:
-      "https://images.unsplash.com/photo-1516257984-b1b4d707412e?auto=format&fit=crop&w=1800&q=85",
-    mobileImage:
-      "https://images.unsplash.com/photo-1516257984-b1b4d707412e?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "Model wearing DEKOY contemporary menswear layers in soft studio light",
+    desktopImage: "/images/hero-menswear-rack.webp",
+    mobileImage: "/images/hero-menswear-rack.webp",
+    imageAlt: "DEKOY curated menswear garments hanging on a minimal studio clothing rail",
     eyebrow: "DEKOY MENSWEAR",
     heading: "Tailored for\nQuiet Presence.",
     subtitle:
@@ -65,11 +63,9 @@ export const FALLBACK_HERO_SLIDES: HeroSlideDTO[] = [
   {
     id: "fallback-slide-2",
     internalName: "Botanical Knit & Fleece Edit",
-    desktopImage:
-      "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=1800&q=85",
-    mobileImage:
-      "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY heavyweight cotton hoodie in deep organic tone",
+    desktopImage: "/images/hero-fleece-flatlay.webp",
+    mobileImage: "/images/hero-fleece-flatlay.webp",
+    imageAlt: "DEKOY heavyweight Bottle Green and Charcoal cotton fleece garments flat lay",
     eyebrow: "SEASONAL DROP",
     heading: "Soft Weight.\nClean Silhouette.",
     subtitle:
@@ -96,9 +92,8 @@ export const FALLBACK_CATEGORIES: CategoryDTO[] = [
     name: "Hoodies",
     slug: "hoodies",
     description: "Heavyweight combed fleece & relaxed everyday layers.",
-    image:
-      "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY Hoodies category",
+    image: "/images/prod-hoodie-bottle.webp",
+    imageAlt: "DEKOY Hoodies — Bottle Green cotton hoodie on oak hanger",
     sortOrder: 0,
   },
   {
@@ -106,9 +101,8 @@ export const FALLBACK_CATEGORIES: CategoryDTO[] = [
     name: "Shirts",
     slug: "shirts",
     description: "Crisp cotton, linen-blend, and relaxed Cuban-collar shirts.",
-    image:
-      "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY Shirts category",
+    image: "/images/prod-shirt-ivory.webp",
+    imageAlt: "DEKOY Shirts — Warm Ivory linen-cotton shirt on wooden hanger",
     sortOrder: 1,
   },
   {
@@ -116,9 +110,8 @@ export const FALLBACK_CATEGORIES: CategoryDTO[] = [
     name: "Polos",
     slug: "polos",
     description: "Structured piqué & knit polos built for warm weather.",
-    image:
-      "https://images.unsplash.com/photo-1626497764746-6dc36546b388?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY Polos category",
+    image: "/images/prod-polo-forest.webp",
+    imageAlt: "DEKOY Polos — Deep Forest piqué knit polo flat lay",
     sortOrder: 2,
   },
   {
@@ -126,9 +119,8 @@ export const FALLBACK_CATEGORIES: CategoryDTO[] = [
     name: "Womenswear",
     slug: "womenswear",
     description: "Upcoming & curated contemporary silhouettes for women.",
-    image:
-      "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY Womenswear category",
+    image: "/images/prod-shirt-sage-detail.webp",
+    imageAlt: "DEKOY Womenswear — folded Soft Sage and Warm Sand organic cotton layers",
     sortOrder: 3,
   },
   {
@@ -136,9 +128,8 @@ export const FALLBACK_CATEGORIES: CategoryDTO[] = [
     name: "Essentials & Others",
     slug: "others",
     description: "Versatile overshirts, trousers, and everyday layers.",
-    image:
-      "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&q=85",
-    imageAlt: "DEKOY Essentials & Others category",
+    image: "/images/editorial-brand-story.webp",
+    imageAlt: "DEKOY Essentials & Others — folded brushed twill overshirt and linen stack",
     sortOrder: 4,
   },
 ];
@@ -152,8 +143,7 @@ export const FALLBACK_COLLECTIONS: CollectionDTO[] = [
     subtitle: "Freshly tailored hoodies, shirts & polos",
     description: "Our latest menswear and unisex releases crafted for calm everyday wear.",
     type: "curated",
-    coverImage:
-      "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=85",
+    coverImage: "/images/prod-shirt-ivory.webp",
     isFeatured: true,
   },
   {
@@ -164,8 +154,7 @@ export const FALLBACK_COLLECTIONS: CollectionDTO[] = [
     subtitle: "Signature pieces our community reaches for daily",
     description: "Proven fits and breathable fabrics tested in Dhaka's climate.",
     type: "curated",
-    coverImage:
-      "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85",
+    coverImage: "/images/prod-hoodie-bottle.webp",
     isFeatured: true,
   },
   {
@@ -176,8 +165,7 @@ export const FALLBACK_COLLECTIONS: CollectionDTO[] = [
     subtitle: "Deep botanical tones in organic cotton & piqué",
     description: "A tonal capsule anchored by DEKOY's signature Bottle Green.",
     type: "editorial",
-    coverImage:
-      "https://images.unsplash.com/photo-1516257984-b1b4d707412e?auto=format&fit=crop&w=900&q=85",
+    coverImage: "/images/hero-menswear-rack.webp",
     isFeatured: true,
   },
   {
@@ -188,8 +176,7 @@ export const FALLBACK_COLLECTIONS: CollectionDTO[] = [
     subtitle: "Genuine seasonal offers on signature staples",
     description: "Limited-run markdowns on selected menswear and essentials.",
     type: "sale",
-    coverImage:
-      "https://images.unsplash.com/photo-1626497764746-6dc36546b388?auto=format&fit=crop&w=900&q=85",
+    coverImage: "/images/prod-polo-forest.webp",
     isFeatured: false,
   },
 ];
@@ -206,7 +193,7 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
       composition: "100% Combed Ring-Spun Cotton (420 GSM)",
       fit: "Relaxed dropped-shoulder fit. Take your usual size.",
       care: ["Machine wash cold inside out", "Do not tumble dry", "Steam or iron on low"],
-      modelInfo: "Model is 178 cm wearing size L",
+      modelInfo: "Relaxed dropped-shoulder silhouette — Size L chest 42 in",
     },
     priceMinor: 245000,
     compareAtPriceMinor: 285000,
@@ -214,16 +201,14 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: "Best Seller",
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&w=900&q=85",
-        alt: "Atelier Heavyweight Hoodie front view",
+        publicId: "/images/prod-hoodie-bottle.webp",
+        alt: "Atelier Heavyweight Hoodie in Bottle Green on oak wooden hanger",
         color: "Bottle Green",
         sortOrder: 0,
       },
       {
-        publicId:
-          "https://images.unsplash.com/photo-1578768079052-aa76e52ff62e?auto=format&fit=crop&w=900&q=85",
-        alt: "Atelier Heavyweight Hoodie detail view",
+        publicId: "/images/hero-fleece-flatlay.webp",
+        alt: "Atelier Heavyweight Hoodie folded cotton fleece fabric detail",
         color: "Charcoal",
         sortOrder: 1,
       },
@@ -254,7 +239,7 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
       composition: "55% European Linen, 45% Organic Cotton",
       fit: "Tailored relaxed fit with side-seam gussets.",
       care: ["Gentle cold wash", "Line dry in shade", "Warm iron while damp"],
-      modelInfo: "Model is 180 cm wearing size M",
+      modelInfo: "Tailored relaxed cut — Size M chest 40 in",
     },
     priceMinor: 185000,
     compareAtPriceMinor: null,
@@ -262,16 +247,14 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: "New",
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=85",
-        alt: "Dhaka Linen-Cotton Relaxed Shirt in Warm Ivory",
+        publicId: "/images/prod-shirt-ivory.webp",
+        alt: "Dhaka Linen-Cotton Relaxed Shirt in Warm Ivory on oak hanger",
         color: "Warm Ivory",
         sortOrder: 0,
       },
       {
-        publicId:
-          "https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?auto=format&fit=crop&w=900&q=85",
-        alt: "Dhaka Linen-Cotton Relaxed Shirt collar detail",
+        publicId: "/images/prod-shirt-sage-detail.webp",
+        alt: "Dhaka Linen-Cotton Relaxed Shirt folded Soft Sage collar detail",
         color: "Soft Sage",
         sortOrder: 1,
       },
@@ -302,7 +285,7 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
       composition: "100% Mercerized Combed Cotton Piqué (230 GSM)",
       fit: "Clean modern regular fit.",
       care: ["Machine wash cold gentle", "Dry flat to preserve collar shape"],
-      modelInfo: "Model is 177 cm wearing size M",
+      modelInfo: "Clean modern regular fit — Size M chest 40 in",
     },
     priceMinor: 145000,
     compareAtPriceMinor: 175000,
@@ -310,16 +293,14 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: null,
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1626497764746-6dc36546b388?auto=format&fit=crop&w=900&q=85",
-        alt: "Mercerized Piqué Knit Polo",
+        publicId: "/images/prod-polo-forest.webp",
+        alt: "Mercerized Piqué Knit Polo in Deep Forest flat lay",
         color: "Deep Forest",
         sortOrder: 0,
       },
       {
-        publicId:
-          "https://images.unsplash.com/photo-1586363104862-3a5e2ab60d99?auto=format&fit=crop&w=900&q=85",
-        alt: "Mercerized Piqué Knit Polo in Muted Sand",
+        publicId: "/images/prod-polo-sand-detail.webp",
+        alt: "Mercerized Piqué Knit Polo folded knit texture in Muted Sand",
         color: "Muted Sand",
         sortOrder: 1,
       },
@@ -357,16 +338,14 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: "New",
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1603252109303-2751441dd157?auto=format&fit=crop&w=900&q=85",
-        alt: "Brushed Oxford Everyday Shirt",
+        publicId: "/images/prod-shirt-sage-detail.webp",
+        alt: "Brushed Oxford Everyday Shirt folded collar and weave detail",
         color: "Muted Sand",
         sortOrder: 0,
       },
       {
-        publicId:
-          "https://images.unsplash.com/photo-1598033129183-c4f50c736f10?auto=format&fit=crop&w=900&q=85",
-        alt: "Brushed Oxford Everyday Shirt detail",
+        publicId: "/images/prod-shirt-ivory.webp",
+        alt: "Brushed Oxford Everyday Shirt Warm Ivory studio view",
         color: "Warm Ivory",
         sortOrder: 1,
       },
@@ -403,9 +382,8 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: null,
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1586363104862-3a5e2ab60d99?auto=format&fit=crop&w=900&q=85",
-        alt: "Zip-Placket Waffle Knit Polo",
+        publicId: "/images/prod-polo-sand-detail.webp",
+        alt: "Zip-Placket Waffle Knit Polo folded knit flat lay",
         color: "Charcoal",
         sortOrder: 0,
       },
@@ -441,9 +419,8 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: "Limited",
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1578768079052-aa76e52ff62e?auto=format&fit=crop&w=900&q=85",
-        alt: "Boxy Garment-Dyed Pullover Hoodie",
+        publicId: "/images/hero-fleece-flatlay.webp",
+        alt: "Boxy Garment-Dyed Pullover Hoodie folded French terry studio flat lay",
         color: "Soft Sage",
         sortOrder: 0,
       },
@@ -479,9 +456,8 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: "Womenswear",
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=900&q=85",
-        alt: "Draped Poplin Overshirt Womenswear",
+        publicId: "/images/prod-shirt-sage-detail.webp",
+        alt: "Draped Poplin Overshirt Womenswear folded organic cotton detail",
         color: "Warm Ivory",
         sortOrder: 0,
       },
@@ -516,9 +492,8 @@ export const FALLBACK_PRODUCTS: ProductDTO[] = [
     badge: null,
     images: [
       {
-        publicId:
-          "https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=900&q=85",
-        alt: "Twill Utility Overshirt",
+        publicId: "/images/editorial-brand-story.webp",
+        alt: "Twill Utility Overshirt in Bottle Green folded on wooden studio console",
         color: "Bottle Green",
         sortOrder: 0,
       },

@@ -102,7 +102,22 @@ const ProductSchema = new Schema(
     status: { type: String, enum: ["draft", "active", "archived"], default: "active" },
     badge: { type: String, default: null },
     images: {
-      type: [{ publicId: String, alt: String, color: String, sortOrder: Number }],
+      type: [
+        {
+          publicId: String,
+          secureUrl: { type: String, default: "" },
+          alt: String,
+          color: String,
+          width: { type: Number, default: 0 },
+          height: { type: Number, default: 0 },
+          format: { type: String, default: "" },
+          bytes: { type: Number, default: 0 },
+          originalBytes: { type: Number, default: 0 },
+          isPrimary: { type: Boolean, default: false },
+          sortOrder: Number,
+          uploadedAt: { type: Date, default: null },
+        },
+      ],
       default: [],
     },
     categorySlug: { type: String, required: true, lowercase: true, trim: true },
@@ -216,6 +231,7 @@ const OrderSchema = new Schema(
       enum: [
         "pending",
         "confirmed",
+        "packed",
         "processing",
         "shipped",
         "out_for_delivery",
@@ -260,10 +276,14 @@ const OrderSchema = new Schema(
       default: "reserved",
     },
     currency: { type: String, required: true, default: "BDT" },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null, index: true },
+    claimedAt: { type: Date, default: null },
+    claimedVia: { type: String, default: "" },
     customer: {
       fullName: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true },
       altPhone: { type: String, default: "", trim: true },
+      email: { type: String, default: "", trim: true },
       district: { type: String, default: "", trim: true },
       area: { type: String, default: "", trim: true },
       addressLine1: { type: String, required: true, trim: true },
@@ -271,7 +291,15 @@ const OrderSchema = new Schema(
       deliveryNote: { type: String, default: "", trim: true },
     },
     deliveryZoneName: { type: String, default: "", trim: true },
+    deliveryEstimatedDays: { type: String, default: "", trim: true },
     deliveryMethod: { type: String, default: "standard_cod", trim: true },
+    paymentDiscrepancy: {
+      expectedMinor: { type: Number, default: 0 },
+      receivedMinor: { type: Number, default: 0 },
+      note: { type: String, default: "" },
+      flaggedAt: { type: Date, default: null },
+      flaggedBy: { type: String, default: "" },
+    },
     notes: { type: String, default: "", trim: true },
     items: { type: [OrderItemSnapshotSchema], required: true },
     subtotalMinor: { type: Number, required: true, min: 0 },
@@ -376,6 +404,11 @@ const ReturnRequestSchema = new Schema(
     returnNumber: { type: String, required: true, unique: true },
     orderId: { type: Schema.Types.ObjectId, ref: "Order", required: true },
     orderNumber: { type: String, required: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", default: null, index: true },
+    customerName: { type: String, default: "", trim: true },
+    customerPhone: { type: String, default: "", trim: true },
+    customerNote: { type: String, default: "", trim: true, maxlength: 600 },
+    requestedReplacementVariant: { type: String, default: "", trim: true, maxlength: 120 },
     type: { type: String, enum: ["return", "exchange"], default: "return" },
     status: {
       type: String,
@@ -628,11 +661,28 @@ const MediaSchema = new Schema(
   {
     publicId: { type: String, required: true, unique: true, trim: true },
     secureUrl: { type: String, required: true, trim: true },
-    folder: { type: String, default: "dekoy/hero" },
+    folder: { type: String, default: "dekoy/products" },
+    preset: {
+      type: String,
+      enum: [
+        "product",
+        "hero_desktop",
+        "hero_mobile",
+        "category",
+        "collection",
+        "banner",
+        "return_evidence",
+      ],
+      default: "product",
+    },
+    accessMode: { type: String, enum: ["public", "authenticated"], default: "public" },
     width: { type: Number, default: 0 },
     height: { type: Number, default: 0 },
     format: { type: String, default: "" },
     bytes: { type: Number, default: 0 },
+    originalBytes: { type: Number, default: 0 },
+    savingsPercent: { type: Number, default: 0 },
+    alt: { type: String, default: "", trim: true },
     uploadedBy: { type: Schema.Types.ObjectId, ref: "Admin", default: null },
   },
   { timestamps: true }
@@ -691,6 +741,88 @@ const DatabaseResetLogSchema = new Schema(
 );
 DatabaseResetLogSchema.index({ createdAt: -1 });
 
+// ---------- Customer Accounts, Saved Addresses, Sessions & Auth Tokens ----------
+const CustomerAddressSchema = new Schema(
+  {
+    label: { type: String, required: true, trim: true, maxlength: 40, default: "Home" },
+    recipientName: { type: String, required: true, trim: true, maxlength: 100 },
+    phone: { type: String, required: true, trim: true, maxlength: 24 },
+    altPhone: { type: String, default: "", trim: true, maxlength: 24 },
+    district: { type: String, required: true, trim: true, maxlength: 80 },
+    area: { type: String, required: true, trim: true, maxlength: 100 },
+    house: { type: String, default: "", trim: true, maxlength: 120 },
+    road: { type: String, default: "", trim: true, maxlength: 120 },
+    addressLine1: { type: String, required: true, trim: true, maxlength: 240 },
+    postalCode: { type: String, default: "", trim: true, maxlength: 20 },
+    deliveryNote: { type: String, default: "", trim: true, maxlength: 240 },
+    isDefault: { type: Boolean, default: false },
+  },
+  { timestamps: true }
+);
+
+const CustomerSchema = new Schema(
+  {
+    customerCode: { type: String, required: true, unique: true, trim: true },
+    fullName: { type: String, required: true, trim: true, maxlength: 100 },
+    email: { type: String, lowercase: true, trim: true, sparse: true },
+    phone: { type: String, trim: true, sparse: true },
+    passwordHash: { type: String, required: true },
+    emailVerified: { type: Boolean, default: false },
+    emailVerifiedAt: { type: Date, default: null },
+    phoneVerified: { type: Boolean, default: false },
+    status: {
+      type: String,
+      enum: ["active", "suspended", "deleted"],
+      default: "active",
+      index: true,
+    },
+    termsAcceptedAt: { type: Date, required: true, default: Date.now },
+    defaultAddressId: { type: String, default: null },
+    addresses: { type: [CustomerAddressSchema], default: [] },
+    wishlistProductIds: { type: [String], default: [] },
+    sessionVersion: { type: Number, default: 1, min: 1 },
+    lastLoginAt: { type: Date, default: null },
+    suspendedAt: { type: Date, default: null },
+    suspensionReason: { type: String, default: "", trim: true },
+    anonymizedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+CustomerSchema.index({ email: 1 }, { unique: true, sparse: true });
+CustomerSchema.index({ phone: 1 }, { unique: true, sparse: true });
+CustomerSchema.index({ createdAt: -1 });
+
+const CustomerSessionSchema = new Schema(
+  {
+    tokenHash: { type: String, required: true, unique: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true, index: true },
+    sessionVersion: { type: Number, required: true, default: 1 },
+    userAgent: { type: String, default: "", maxlength: 300 },
+    ip: { type: String, default: "", maxlength: 80 },
+    expiresAt: { type: Date, required: true },
+    revokedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+CustomerSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const CustomerAuthTokenSchema = new Schema(
+  {
+    tokenHash: { type: String, required: true, unique: true },
+    customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true, index: true },
+    type: {
+      type: String,
+      enum: ["email_verification", "password_reset"],
+      required: true,
+    },
+    targetEmail: { type: String, default: "", lowercase: true, trim: true },
+    expiresAt: { type: Date, required: true },
+    usedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+CustomerAuthTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 module.exports = {
   HeroSlide: mongoose.models.HeroSlide || mongoose.model("HeroSlide", HeroSlideSchema),
   HeroSettings: mongoose.models.HeroSettings || mongoose.model("HeroSettings", HeroSettingsSchema),
@@ -716,4 +848,9 @@ module.exports = {
     mongoose.models.SystemState || mongoose.model("SystemState", SystemStateSchema),
   DatabaseResetLog:
     mongoose.models.DatabaseResetLog || mongoose.model("DatabaseResetLog", DatabaseResetLogSchema),
+  Customer: mongoose.models.Customer || mongoose.model("Customer", CustomerSchema),
+  CustomerSession:
+    mongoose.models.CustomerSession || mongoose.model("CustomerSession", CustomerSessionSchema),
+  CustomerAuthToken:
+    mongoose.models.CustomerAuthToken || mongoose.model("CustomerAuthToken", CustomerAuthTokenSchema),
 };

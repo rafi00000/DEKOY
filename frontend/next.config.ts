@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "motion",
+      "recharts",
+      "radix-ui",
+      "@dnd-kit/core",
+      "@dnd-kit/sortable",
+    ],
+  },
   images: {
     loader: "custom",
     loaderFile: "./src/lib/imageLoader.ts",
@@ -10,7 +20,7 @@ const nextConfig: NextConfig = {
     ],
     deviceSizes: [640, 828, 1080, 1200, 1920, 2400],
     imageSizes: [64, 128, 256, 384],
-    qualities: [75, 90],
+    qualities: [75, 88, 90],
   },
   poweredByHeader: false,
   compiler: {
@@ -38,7 +48,16 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: "Cache-Control",
-            value: "public, max-age=86400, stale-while-revalidate=604800",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/images/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
           },
         ],
       },

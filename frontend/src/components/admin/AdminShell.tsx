@@ -57,6 +57,7 @@ const PRIMARY_ITEMS: NavItem[] = [
   { href: "/admin/collections", label: "Categories & Collections", icon: FolderTree },
   { href: "/admin/orders", label: "Orders", icon: ShoppingBag },
   { href: "/admin/returns", label: "Returns", icon: RotateCcw },
+  { href: "/admin/customers", label: "Customers", icon: Users },
   { href: "/admin/inventory", label: "Inventory", icon: Boxes },
 ];
 

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import Image from "next/image";
 import dynamic from "next/dynamic";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { NavigationMenu } from "radix-ui";
 import {
   ArrowUpRight,
@@ -12,11 +12,15 @@ import {
   ChevronRight,
   Heart,
   HelpCircle,
+  LogOut,
   Menu,
   MessageCircle,
+  Package,
   Search,
   ShoppingBag,
+  User,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   Sheet,
   SheetContent,
@@ -28,6 +32,7 @@ import {
 import { Logo } from "@/components/layout/Logo";
 import { SITE_CONFIG } from "@/config/site";
 import { selectCartCount, useCartStore } from "@/stores/useCartStore";
+import { useCustomerStore } from "@/stores/useCustomerStore";
 import { useWishlistStore } from "@/stores/useWishlistStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
@@ -56,13 +61,20 @@ const navLinkCls =
 
 export function Header({ categories }: { categories: CategoryDTO[] }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
   const [menuValue, setMenuValue] = useState("");
   const [searchMounted, setSearchMounted] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const items = useCartStore((s) => s.items);
   const cartCount = selectCartCount(items);
   const savedCount = useWishlistStore((s) => s.productIds.length);
+  const customer = useCustomerStore((s) => s.customer);
+  const customerLoaded = useCustomerStore((s) => s.loaded);
+  const refreshCustomer = useCustomerStore((s) => s.refresh);
+  const clearCustomer = useCustomerStore((s) => s.clear);
   const {
     openCart,
     isSearchOpen,
@@ -78,6 +90,40 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  useEffect(() => {
+    if (!customerLoaded) {
+      void refreshCustomer();
+    }
+  }, [customerLoaded, refreshCustomer]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAccountOpen(false);
+    };
+    document.addEventListener("mousedown", onClickOutside);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClickOutside);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [accountOpen]);
+
+  const handleSignOut = async () => {
+    setAccountOpen(false);
+    setMobileMenuOpen(false);
+    await fetch("/api/customer/auth/logout", { method: "POST" }).catch(() => {});
+    clearCustomer();
+    toast.success("You have been signed out.");
+    router.push("/");
+    router.refresh();
+  };
 
   const handleOpenSearch = () => {
     setSearchMounted(true);
@@ -178,16 +224,75 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
                 )}
 
                 <ul className="mt-7 space-y-1 px-3">
-                  <li>
-                    <Link
-                      href="/collections"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
-                    >
-                      <Heart className="size-4.5" strokeWidth={1.75} />
-                      Saved Items ({savedCount})
-                    </Link>
-                  </li>
+                  {customer ? (
+                    <>
+                      <li>
+                        <Link
+                          href="/account"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-semibold text-forest hover:bg-sage/40"
+                        >
+                          <span className="flex size-6 items-center justify-center rounded-full bg-bottle text-[11px] font-bold text-white">
+                            {customer.initials}
+                          </span>
+                          My Account ({customer.fullName.split(" ")[0]})
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          href="/account/orders"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
+                        >
+                          <Package className="size-4.5" strokeWidth={1.75} />
+                          My Orders
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          href="/account/wishlist"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
+                        >
+                          <Heart className="size-4.5" strokeWidth={1.75} />
+                          Wishlist ({savedCount})
+                        </Link>
+                      </li>
+                      <li>
+                        <button
+                          type="button"
+                          onClick={handleSignOut}
+                          className="flex w-full items-center gap-3.5 rounded-xl px-2 py-3 text-left text-sm font-medium text-destructive hover:bg-destructive/5"
+                        >
+                          <LogOut className="size-4.5" strokeWidth={1.75} />
+                          Sign Out
+                        </button>
+                      </li>
+                    </>
+                  ) : (
+                    <>
+                      <li>
+                        <Link
+                          href="/login"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-semibold text-forest hover:bg-sage/40"
+                        >
+                          <User className="size-4.5 text-bottle" strokeWidth={1.75} />
+                          Sign In
+                        </Link>
+                      </li>
+                      <li>
+                        <Link
+                          href="/register"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
+                        >
+                          <ArrowUpRight className="size-4.5" strokeWidth={1.75} />
+                          Create Account
+                        </Link>
+                      </li>
+                    </>
+                  )}
                   <li>
                     <Link
                       href="/faq"
@@ -354,21 +459,113 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
           </NavigationMenu.List>
 
           <div className="absolute inset-x-0 top-full">
-            <NavigationMenu.Viewport className="relative h-[var(--radix-navigation-menu-viewport-height)] w-full origin-top overflow-hidden border-b border-line bg-surface shadow-[var(--shadow-elevated)] transition-[height] duration-300 ease-out" />
+            <NavigationMenu.Viewport className="relative h-[var(--radix-navigation-menu-viewport-height)] w-full origin-top overflow-hidden border-b border-line bg-surface shadow-[var(--shadow-elevated)] transition-[opacity,transform] duration-250 ease-out" />
           </div>
         </NavigationMenu.Root>
 
-        {/* Right: Search Pill + Bag */}
+        {/* Right: Search Pill + Account + Bag */}
         <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            aria-label="Search products"
+            aria-label="Search DEKOY"
             onClick={handleOpenSearch}
             className="me-1 hidden h-10 items-center justify-center gap-2 rounded-full bg-subtle px-4 text-sm text-ink-muted transition-colors hover:bg-sage/60 hover:text-charcoal lg:flex xl:w-48 xl:justify-start"
           >
             <Search className="size-4 shrink-0" strokeWidth={1.75} />
             <span className="hidden truncate xl:inline">Search DEKOY</span>
           </button>
+
+          {/* Account Menu */}
+          <div className="relative" ref={accountMenuRef}>
+            <button
+              type="button"
+              aria-label={customer ? `Account menu (${customer.fullName})` : "Account sign in"}
+              aria-expanded={accountOpen}
+              onClick={() => setAccountOpen((o) => !o)}
+              className={iconBtn}
+            >
+              {customer ? (
+                <span className="flex size-7 items-center justify-center rounded-full bg-bottle text-[11px] font-bold text-white">
+                  {customer.initials}
+                </span>
+              ) : (
+                <User className="size-5" strokeWidth={1.75} />
+              )}
+            </button>
+
+            {accountOpen && (
+              <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-line bg-surface p-2 shadow-[var(--shadow-elevated)]">
+                {customer ? (
+                  <>
+                    <div className="border-b border-line px-3 py-2.5">
+                      <p className="truncate text-xs font-bold text-charcoal">
+                        {customer.fullName}
+                      </p>
+                      <p className="truncate text-[11px] text-ink-muted">{customer.email}</p>
+                    </div>
+                    <div className="py-1 text-sm">
+                      <Link
+                        href="/account"
+                        onClick={() => setAccountOpen(false)}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-charcoal hover:bg-ivory"
+                      >
+                        <User className="size-4 text-bottle" />
+                        My Account
+                      </Link>
+                      <Link
+                        href="/account/orders"
+                        onClick={() => setAccountOpen(false)}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-medium text-charcoal hover:bg-ivory"
+                      >
+                        <Package className="size-4 text-bottle" />
+                        My Orders
+                      </Link>
+                      <Link
+                        href="/account/wishlist"
+                        onClick={() => setAccountOpen(false)}
+                        className="flex items-center justify-between rounded-xl px-3 py-2 font-medium text-charcoal hover:bg-ivory"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Heart className="size-4 text-bottle" />
+                          Wishlist
+                        </span>
+                        {savedCount > 0 && (
+                          <span className="text-xs font-semibold text-bottle">{savedCount}</span>
+                        )}
+                      </Link>
+                    </div>
+                    <div className="border-t border-line pt-1">
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-destructive hover:bg-destructive/5"
+                      >
+                        <LogOut className="size-4" />
+                        Sign Out
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-1 p-1">
+                    <Link
+                      href="/login"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex w-full items-center justify-center rounded-full bg-bottle px-4 py-2 text-xs font-semibold text-white hover:bg-bottle-hover"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href="/register"
+                      onClick={() => setAccountOpen(false)}
+                      className="flex w-full items-center justify-center rounded-full border border-line-strong px-4 py-2 text-xs font-semibold text-charcoal hover:border-bottle hover:text-bottle"
+                    >
+                      Create Account
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"

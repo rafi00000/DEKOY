@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Heart } from "lucide-react";
 import { toast } from "sonner";
+import { ImageReveal } from "@/components/motion/ImageReveal";
 import { discountPercent, formatMoney } from "@/lib/money";
 import { useWishlistStore } from "@/stores/useWishlistStore";
 import { cn } from "@/lib/utils";
@@ -18,6 +20,7 @@ export function ProductCard({
 }) {
   const saved = useWishlistStore((s) => s.productIds.includes(product.id));
   const toggle = useWishlistStore((s) => s.toggle);
+  const [hoverReady, setHoverReady] = useState(false);
 
   const primaryImage = product.images[0];
   const secondaryImage = product.images[1];
@@ -41,12 +44,15 @@ export function ProductCard({
   };
 
   return (
-    <article className="group relative flex flex-col">
+    <article
+      className="group relative flex flex-col"
+      onMouseEnter={secondaryImage && !hoverReady ? () => setHoverReady(true) : undefined}
+    >
       <Link href={`/products/${product.slug}`} className="block focus-visible:rounded-[12px]">
         <div className="relative aspect-[3/4] overflow-hidden rounded-[12px] bg-subtle">
           {primaryImage ? (
             <>
-              <Image
+              <ImageReveal
                 src={primaryImage.publicId}
                 alt={primaryImage.alt || product.name}
                 fill
@@ -57,7 +63,7 @@ export function ProductCard({
                   secondaryImage && "hover-media-primary-fade"
                 )}
               />
-              {secondaryImage && (
+              {secondaryImage && hoverReady && (
                 <Image
                   src={secondaryImage.publicId}
                   alt={secondaryImage.alt || product.name}

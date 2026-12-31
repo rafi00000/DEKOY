@@ -34,6 +34,9 @@ export function HeroSlideEditor({
   const isNew = !slide?.id;
   const [previewMode, setPreviewMode] = useState<"desktop" | "mobile">("desktop");
   const [saving, setSaving] = useState(false);
+  const [desktopUploading, setDesktopUploading] = useState(false);
+  const [mobileUploading, setMobileUploading] = useState(false);
+  const mediaBusy = desktopUploading || mobileUploading;
 
   const [form, setForm] = useState<Omit<HeroSlideDTO, "id" | "sortOrder">>({
     internalName: slide?.internalName ?? "",
@@ -147,16 +150,20 @@ export function HeroSlideEditor({
         <div className="grid gap-4 sm:grid-cols-2">
           <ImageUploaderField
             label="Desktop Image *"
-            hint="Recommended 16:9 or wider (>= 1600px)"
+            hint="Auto-optimized to WebP (max 1920×1080px)"
             value={form.desktopImage}
             onChange={(desktopImage) => setForm({ ...form, desktopImage })}
+            onBusyChange={setDesktopUploading}
+            preset="hero_desktop"
             aspect="landscape"
           />
           <ImageUploaderField
             label="Mobile Image (Optional)"
-            hint="Portrait 4:5 or 3:4 crop for phones"
+            hint="Auto-optimized to WebP (max 1080×1440px)"
             value={form.mobileImage ?? ""}
             onChange={(mobileImage) => setForm({ ...form, mobileImage })}
+            onBusyChange={setMobileUploading}
+            preset="hero_mobile"
             aspect="portrait"
           />
         </div>
@@ -383,13 +390,13 @@ export function HeroSlideEditor({
           </Button>
           <Button
             type="button"
-            disabled={saving}
+            disabled={saving || mediaBusy}
             variant="brand"
             size="pill"
             onClick={() => submitSlide("published")}
           >
             <Send className="size-4" />
-            Publish Slide
+            {mediaBusy ? "Uploading Media..." : "Publish Slide"}
           </Button>
         </div>
       </div>

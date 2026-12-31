@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,9 +28,18 @@ import {
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { LoadingButton } from "@/components/motion/LoadingButton";
 import { ProductRail } from "@/components/storefront/ProductRail";
 import { SizeGuideDialog } from "@/components/product/SizeGuideDialog";
+import type { RectLike } from "@/lib/productZoomMath";
+
+const ProductImageViewer = dynamic(
+  () =>
+    import("@/components/product/ProductImageViewer").then(
+      (m) => m.ProductImageViewer
+    ),
+  { ssr: false }
+);
 import { discountPercent, formatMoney } from "@/lib/money";
 import { useBuyNowStore } from "@/stores/useBuyNowStore";
 import { useCartStore } from "@/stores/useCartStore";
@@ -87,20 +97,44 @@ export function ProductDetailView({
   const [qty, setQty] = useState(1);
   const [imgIndex, setImgIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [viewerAnimating, setViewerAnimating] = useState(false);
+  const [viewerOriginRect, setViewerOriginRect] = useState<RectLike | null>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
-  const [recentSlugs] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = window.localStorage.getItem(RECENTLY_VIEWED_KEY);
-      const parsed: string[] = raw ? JSON.parse(raw) : [];
-      return parsed.filter((s) => s && s !== product.slug).slice(0, 8);
-    } catch {
-      return [];
-    }
-  });
+  const [bagActionState, setBagActionState] = useState<"idle" | "added">("idle");
+  const [buyNowPending, setBuyNowPending] = useState(false);
+  const [recentSlugs, setRecentSlugs] = useState<string[]>([]);
+  const bagResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bagResetTimerRef.current !== null) {
+        window.clearTimeout(bagResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const primaryCtaRef = useRef<HTMLDivElement>(null);
+  const mainImageRef = useRef<HTMLDivElement>(null);
+  const mainImageTriggerRef = useRef<HTMLButtonElement>(null);
   const touchStartX = useRef<number | null>(null);
+  const justSwipedRef = useRef(false);
+
+  const measureMainImageRect = (): RectLike | null => {
+    const el = mainImageRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
+
+  const openViewer = () => {
+    if (justSwipedRef.current) {
+      justSwipedRef.current = false;
+      return;
+    }
+    setViewerOriginRect(measureMainImageRect());
+    setViewerAnimating(true);
+    setLightboxOpen(true);
+  };
 
   // Sticky mobile bar observer (only shows when primary CTAs scroll out of view)
   useEffect(() => {
@@ -114,11 +148,14 @@ export function ProductDetailView({
     return () => observer.disconnect();
   }, []);
 
-  // Persist current product into Recently Viewed in localStorage
+  // Hydrate & persist current product into Recently Viewed in localStorage (SSR-safe)
   useEffect(() => {
+    let rafId = 0;
     try {
       const raw = window.localStorage.getItem(RECENTLY_VIEWED_KEY);
       const parsed: string[] = raw ? JSON.parse(raw) : [];
+      const prior = parsed.filter((s) => s && s !== product.slug).slice(0, 8);
+      rafId = window.requestAnimationFrame(() => setRecentSlugs(prior));
       const updated = [product.slug, ...parsed.filter((s) => s && s !== product.slug)].slice(
         0,
         10
@@ -127,6 +164,9 @@ export function ProductDetailView({
     } catch {
       // ignore storage errors
     }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, [product.slug]);
 
   const recentlyViewedProducts = useMemo(() => {
@@ -227,15 +267,24 @@ export function ProductDetailView({
 
   const handleAddToBag = () => {
     if (!addSelectedVariant()) return;
+    setBagActionState("added");
+    if (bagResetTimerRef.current !== null) {
+      window.clearTimeout(bagResetTimerRef.current);
+    }
+    bagResetTimerRef.current = window.setTimeout(() => {
+      setBagActionState("idle");
+    }, 1400);
     toast.success(`Added ${product.name} (${selectedSize}) to bag`);
     openCart();
   };
 
   const handleBuyNow = () => {
+    if (buyNowPending) return;
     if (!activeVariant || activeVariant.stock <= 0) {
       toast.error("This size and color combination is currently sold out.");
       return;
     }
+    setBuyNowPending(true);
     setBuyNowItem({
       productId: product.id,
       productSlug: product.slug,
@@ -318,7 +367,7 @@ export function ProductDetailView({
               )}
 
               <div
-                tabIndex={galleryImages.length > 1 ? 0 : undefined}
+                ref={mainImageRef}
                 onKeyDown={(e) => {
                   if (galleryImages.length <= 1) return;
                   if (e.key === "ArrowRight")
@@ -328,11 +377,13 @@ export function ProductDetailView({
                 }}
                 onTouchStart={(e) => {
                   touchStartX.current = e.touches[0]?.clientX ?? null;
+                  justSwipedRef.current = false;
                 }}
                 onTouchEnd={(e) => {
                   if (galleryImages.length <= 1 || touchStartX.current === null) return;
                   const dx = (e.changedTouches[0]?.clientX ?? 0) - touchStartX.current;
                   if (Math.abs(dx) > 40) {
+                    justSwipedRef.current = true;
                     setImgIndex((i) =>
                       dx < 0
                         ? (i + 1) % galleryImages.length
@@ -341,72 +392,97 @@ export function ProductDetailView({
                   }
                   touchStartX.current = null;
                 }}
-                className="relative aspect-[3/4] max-h-[76svh] flex-1 overflow-hidden rounded-[12px] bg-subtle outline-none"
+                className="group/pdp-stage relative aspect-[3/4] max-h-[76svh] flex-1 overflow-hidden rounded-[12px] bg-subtle outline-none"
               >
-                {currentImage && (
-                  <Image
-                    key={currentImage.publicId}
-                    src={currentImage.publicId}
-                    alt={currentImage.alt || product.name}
-                    fill
-                    priority
-                    sizes="(min-width: 1024px) 52vw, 100vw"
-                    className="object-cover transition-opacity duration-[250ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-                  />
-                )}
+                <button
+                  ref={mainImageTriggerRef}
+                  type="button"
+                  onClick={openViewer}
+                  aria-label={`Inspect ${product.name} in fullscreen zoom viewer`}
+                  data-testid="pdp-main-image-trigger"
+                  className="relative block h-full w-full cursor-zoom-in overflow-hidden text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-bottle"
+                >
+                  {currentImage && (
+                    <Image
+                      key={currentImage.publicId}
+                      src={currentImage.publicId}
+                      alt={currentImage.alt || product.name}
+                      fill
+                      priority
+                      sizes="(min-width: 1024px) 52vw, 100vw"
+                      style={{
+                        opacity: viewerAnimating ? 0 : 1,
+                        transitionProperty: "transform",
+                      }}
+                      className="hover-pdp-zoom object-cover"
+                    />
+                  )}
 
-                <div className="absolute top-3 left-3 flex flex-col items-start gap-1.5">
+                  {/* Minimal floating expand cue */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-3 right-3 flex size-10 items-center justify-center rounded-full border border-charcoal/10 bg-ivory/90 text-charcoal transition-colors duration-[180ms] group-hover/pdp-stage:border-bottle/30 group-hover/pdp-stage:bg-white group-hover/pdp-stage:text-bottle"
+                  >
+                    <Expand className="size-4" />
+                  </span>
+                </button>
+
+                <div className="pointer-events-none absolute top-3 left-3 flex flex-col items-start gap-1.5">
                   {discount > 0 && <Badge variant="default">−{discount}%</Badge>}
                   {product.badge && <Badge variant="ivory">{product.badge}</Badge>}
                 </div>
-
-                <button
-                  type="button"
-                  aria-label="Zoom image"
-                  onClick={() => setLightboxOpen(true)}
-                  className="absolute top-3 right-3 flex size-11 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] transition-colors hover:bg-white"
-                >
-                  <Expand className="size-4" />
-                </button>
 
                 {galleryImages.length > 1 && (
                   <>
                     <button
                       type="button"
                       aria-label="Previous image"
-                      onClick={() =>
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setImgIndex(
                           (i) => (i - 1 + galleryImages.length) % galleryImages.length
-                        )
-                      }
-                      className="absolute top-1/2 left-3 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
+                        );
+                      }}
+                      className="absolute top-1/2 left-3 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-charcoal/10 bg-ivory/90 text-charcoal transition-colors duration-[180ms] hover:border-bottle/30 hover:bg-white hover:text-bottle sm:flex"
                     >
                       <ChevronLeft className="size-4" />
                     </button>
                     <button
                       type="button"
                       aria-label="Next image"
-                      onClick={() =>
-                        setImgIndex((i) => (i + 1) % galleryImages.length)
-                      }
-                      className="absolute top-1/2 right-3 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full bg-ivory/90 text-charcoal shadow-[var(--shadow-subtle)] hover:bg-white sm:flex"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setImgIndex((i) => (i + 1) % galleryImages.length);
+                      }}
+                      className="absolute top-1/2 right-3 z-10 hidden size-11 -translate-y-1/2 items-center justify-center rounded-full border border-charcoal/10 bg-ivory/90 text-charcoal transition-colors duration-[180ms] hover:border-bottle/30 hover:bg-white hover:text-bottle sm:flex"
                     >
                       <ChevronRight className="size-4" />
                     </button>
 
-                    {/* Mobile swipe dots */}
-                    <div className="absolute inset-x-0 bottom-3 flex justify-center gap-1.5 sm:hidden">
+                    {/* Mobile swipe dots (accessible >=28x40 hit targets around visual dots) */}
+                    <div className="absolute inset-x-0 bottom-1.5 z-10 flex justify-center gap-0.5 sm:hidden">
                       {galleryImages.map((img, i) => (
                         <button
                           key={`dot-${img.publicId}-${i}`}
                           type="button"
                           aria-label={`Image ${i + 1}`}
-                          onClick={() => setImgIndex(i)}
-                          className={cn(
-                            "h-1.5 rounded-full transition-all",
-                            i === safeImgIndex ? "w-5 bg-ivory" : "w-1.5 bg-ivory/55"
-                          )}
-                        />
+                          aria-current={i === safeImgIndex ? "true" : undefined}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setImgIndex(i);
+                          }}
+                          className="flex min-h-10 min-w-7 items-center justify-center px-1"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "block h-1.5 rounded-full transition-opacity duration-200",
+                              i === safeImgIndex
+                                ? "w-5 bg-ivory opacity-100"
+                                : "w-1.5 bg-ivory opacity-55"
+                            )}
+                          />
+                        </button>
                       ))}
                     </div>
                   </>
@@ -590,9 +666,11 @@ export function ProductDetailView({
                   </button>
                 </div>
 
-                <Button
+                <LoadingButton
                   type="button"
                   disabled={isOutOfStock}
+                  isSuccess={bagActionState === "added"}
+                  successText="Added to Bag"
                   onClick={handleAddToBag}
                   variant="brand"
                   size="pill"
@@ -600,7 +678,7 @@ export function ProductDetailView({
                 >
                   <ShoppingBag className="size-4" />
                   {isOutOfStock ? "Sold Out" : "Add to Bag"}
-                </Button>
+                </LoadingButton>
 
                 <button
                   type="button"
@@ -618,9 +696,11 @@ export function ProductDetailView({
                 </button>
               </div>
 
-              <Button
+              <LoadingButton
                 type="button"
                 disabled={isOutOfStock}
+                isLoading={buyNowPending}
+                loadingText="Proceeding..."
                 onClick={handleBuyNow}
                 variant="brand-forest"
                 size="pill"
@@ -628,7 +708,7 @@ export function ProductDetailView({
               >
                 Buy Now
                 <ArrowRight className="cta-arrow size-4" />
-              </Button>
+              </LoadingButton>
             </div>
 
             {/* Dynamic Delivery & Exchange Quick Summary */}
@@ -659,6 +739,7 @@ export function ProductDetailView({
             </div>
 
             {/* Structured Fashion Details Accordions */}
+            <h2 className="sr-only">Product details and specifications</h2>
             <Accordion
               type="single"
               collapsible
@@ -784,23 +865,21 @@ export function ProductDetailView({
         </div>
       )}
 
-      {/* Lightbox Modal (20px radius) */}
-      <Dialog open={lightboxOpen} onOpenChange={setLightboxOpen}>
-        <DialogContent className="max-w-3xl rounded-[20px] border-0 bg-forest p-2 sm:p-4">
-          <DialogTitle className="sr-only">{product.name}</DialogTitle>
-          <div className="relative aspect-[3/4] max-h-[82svh] w-full overflow-hidden rounded-[12px] bg-subtle">
-            {currentImage && (
-              <Image
-                src={currentImage.publicId}
-                alt={currentImage.alt || product.name}
-                fill
-                sizes="90vw"
-                className="object-contain"
-              />
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {/* Fullscreen Immersive Product Image Viewer (dynamically loaded on first click) */}
+      {(lightboxOpen || viewerAnimating) && (
+        <ProductImageViewer
+          open={lightboxOpen}
+          onClose={() => setLightboxOpen(false)}
+          onExitComplete={() => setViewerAnimating(false)}
+          images={galleryImages}
+          activeIndex={safeImgIndex}
+          onIndexChange={setImgIndex}
+          productName={product.name}
+          initialOriginRect={viewerOriginRect}
+          getOriginRect={measureMainImageRect}
+          returnFocusRef={mainImageTriggerRef}
+        />
+      )}
     </>
   );
 }

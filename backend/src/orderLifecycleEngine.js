@@ -5,29 +5,35 @@
 
 const FULFILLMENT_TRANSITIONS = {
   pending: ["pending", "confirmed", "cancelled"],
-  confirmed: ["confirmed", "processing", "shipped", "cancelled"],
-  processing: ["processing", "shipped", "cancelled"],
+  confirmed: ["confirmed", "packed", "processing", "shipped", "cancelled"],
+  packed: ["packed", "shipped", "cancelled"],
+  processing: ["processing", "packed", "shipped", "cancelled"],
   shipped: [
     "shipped",
     "out_for_delivery",
     "delivered",
     "delivery_failed",
     "returning_to_origin",
+    "returned_to_origin",
+    "returned",
   ],
   out_for_delivery: [
     "out_for_delivery",
     "delivered",
     "delivery_failed",
     "returning_to_origin",
+    "returned_to_origin",
+    "returned",
   ],
   delivery_failed: [
     "delivery_failed",
-    "out_for_delivery", // reattempt delivery
+    "out_for_delivery",
     "delivered",
     "returning_to_origin",
     "returned_to_origin",
+    "returned",
   ],
-  returning_to_origin: ["returning_to_origin", "returned_to_origin"],
+  returning_to_origin: ["returning_to_origin", "returned_to_origin", "returned"],
   returned_to_origin: ["returned_to_origin"],
   delivered: ["delivered", "partially_returned", "returned"],
   partially_returned: ["partially_returned", "returned"],
@@ -45,7 +51,7 @@ const RETURN_TRANSITIONS = {
   rejected: ["rejected"],
 };
 
-const PRE_SHIPMENT_STATUSES = new Set(["pending", "confirmed", "processing"]);
+const PRE_SHIPMENT_STATUSES = new Set(["pending", "confirmed", "packed", "processing"]);
 const POST_SHIPMENT_STATUSES = new Set([
   "shipped",
   "out_for_delivery",
@@ -284,6 +290,8 @@ function sanitizeOrderForCustomer(order) {
       fullName: order.customer?.fullName || "",
       phoneMasked: maskPhone(order.customer?.phone),
       phone: order.customer?.phone || "",
+      altPhone: order.customer?.altPhone || "",
+      email: order.customer?.email || "",
       district: order.customer?.district || order.customer?.city || "",
       area: order.customer?.area || "",
       addressLine1: order.customer?.addressLine1 || "",
@@ -291,6 +299,7 @@ function sanitizeOrderForCustomer(order) {
       deliveryNote: order.customer?.deliveryNote || "",
     },
     deliveryZoneName: order.deliveryZoneName || "",
+    deliveryEstimatedDays: order.deliveryEstimatedDays || "",
     items: (order.items || []).map((i) => ({
       productId: i.productId,
       productSlug: i.productSlug,

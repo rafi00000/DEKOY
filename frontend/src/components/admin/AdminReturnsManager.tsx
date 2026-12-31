@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ImageUploaderField } from "@/components/admin/ImageUploaderField";
 
 interface ReturnItemRow {
   productId: string;
@@ -66,12 +67,9 @@ const NEXT_RETURN_ACTIONS: Record<string, Array<{ status: string; label: string 
     { status: "approved", label: "Approve Return" },
     { status: "rejected", label: "Reject" },
   ],
-  approved: [
-    { status: "in_transit", label: "Mark Returning" },
-    { status: "received", label: "Mark Received" },
-  ],
-  in_transit: [{ status: "received", label: "Mark Physically Received" }],
-  received: [{ status: "under_inspection", label: "Start Inspection" }],
+  approved: [{ status: "received", label: "Mark as Received" }],
+  in_transit: [{ status: "received", label: "Mark as Received" }],
+  received: [],
   under_inspection: [],
   completed: [],
   rejected: [],
@@ -91,8 +89,9 @@ export function AdminReturnsManager() {
   const [retType, setRetType] = useState<"return" | "exchange">("return");
   const [retReason, setRetReason] = useState("Size issue");
   const [retCourier, setRetCourier] = useState("");
-  const [retChargeBdt, setRetChargeBdt] = useState("0");
   const [retNotes, setRetNotes] = useState("");
+  const [retEvidenceImg, setRetEvidenceImg] = useState("");
+  const [retImgBusy, setRetImgBusy] = useState(false);
   const [qtyMap, setQtyMap] = useState<Record<string, number>>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -140,7 +139,6 @@ export function AdminReturnsManager() {
     setRetType("return");
     setRetReason("Size exchange requested");
     setRetCourier("");
-    setRetChargeBdt("0");
     setRetNotes("");
     setQtyMap({});
   };
@@ -169,8 +167,8 @@ export function AdminReturnsManager() {
           type: retType,
           reason: retReason.trim(),
           returnCourier: retCourier.trim(),
-          returnCourierChargeMinor: Math.max(0, Math.round((Number(retChargeBdt) || 0) * 100)),
           internalNotes: retNotes.trim(),
+          images: retEvidenceImg ? [retEvidenceImg] : [],
           items,
         }),
       });
@@ -246,11 +244,10 @@ export function AdminReturnsManager() {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="eyebrow eyebrow-tick mb-1.5">Post-Delivery Lifecycle</p>
-          <h1 className="section-heading text-3xl">Returns &amp; Exchanges ({returns.length})</h1>
+          <p className="eyebrow eyebrow-tick mb-1.5">Returns &amp; Exchanges</p>
+          <h1 className="section-heading text-3xl">Returns ({returns.length})</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Manage full/partial variant returns, physical condition inspection, sellable restocking,
-            and damaged write-offs.
+            Approve return requests, confirm physical receipt, inspect condition, and restock sellable items.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -282,10 +279,10 @@ export function AdminReturnsManager() {
           className="h-9 rounded-xl border border-line-strong bg-surface px-3 text-xs font-semibold"
         >
           <option value="">All Return Statuses</option>
-          {["requested", "approved", "in_transit", "received", "under_inspection", "completed", "rejected"].map(
+          {["requested", "approved", "received", "completed", "rejected"].map(
             (s) => (
               <option key={s} value={s}>
-                {s.replace(/_/g, " ")}
+                {s.charAt(0).toUpperCase() + s.slice(1)}
               </option>
             )
           )}
@@ -489,26 +486,14 @@ export function AdminReturnsManager() {
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="ret-courier">Return Courier (Optional)</Label>
-                <Input
-                  id="ret-courier"
-                  value={retCourier}
-                  onChange={(e) => setRetCourier(e.target.value)}
-                  placeholder="Pathao / Steadfast / RedX"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ret-chg">Return Courier Charge (BDT ৳)</Label>
-                <Input
-                  id="ret-chg"
-                  type="number"
-                  min={0}
-                  value={retChargeBdt}
-                  onChange={(e) => setRetChargeBdt(e.target.value)}
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ret-courier">Return Courier (Optional)</Label>
+              <Input
+                id="ret-courier"
+                value={retCourier}
+                onChange={(e) => setRetCourier(e.target.value)}
+                placeholder="Pathao / Steadfast / RedX"
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -521,12 +506,29 @@ export function AdminReturnsManager() {
               />
             </div>
 
+            <ImageUploaderField
+              label="Return Evidence Photo (Optional, Private)"
+              hint="Stored separately in private dekoy/returns folder (max 1200px WebP)."
+              value={retEvidenceImg}
+              onChange={setRetEvidenceImg}
+              onBusyChange={setRetImgBusy}
+              preset="return_evidence"
+              aspect="portrait"
+              showPolicyNotice={false}
+            />
+
             <div className="flex justify-end gap-2 border-t border-line pt-4">
               <Button type="button" variant="brand-outline" size="pill-sm" onClick={() => setCreateOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" loading={submitting} variant="brand" size="pill-sm">
-                Create Request
+              <Button
+                type="submit"
+                loading={submitting}
+                disabled={submitting || retImgBusy}
+                variant="brand"
+                size="pill-sm"
+              >
+                {retImgBusy ? "Uploading Evidence..." : "Create Request"}
               </Button>
             </div>
           </form>

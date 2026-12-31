@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Banknote, ShieldCheck, ShoppingBag, Tag, Truck, X } from "lucide-react";
+import { Banknote, MapPin, ShieldCheck, ShoppingBag, Tag, Truck, User, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { LoadingButton } from "@/components/motion/LoadingButton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,10 +17,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/money";
 import { useBuyNowStore } from "@/stores/useBuyNowStore";
 import { selectCartSubtotalMinor, useCartStore } from "@/stores/useCartStore";
+import { useCustomerStore } from "@/stores/useCustomerStore";
 import {
   guestCheckoutFormSchema,
   type GuestCheckoutFormValues,
 } from "@/validations/checkout";
+import type { CustomerAddressDTO } from "@/types/customer";
 import type { DeliveryZoneDTO } from "@/types/storefront";
 
 const FALLBACK_ZONES: DeliveryZoneDTO[] = [
@@ -41,6 +45,15 @@ export function CheckoutClient({
   const clearCart = useCartStore((s) => s.clearCart);
   const buyNowItem = useBuyNowStore((s) => s.item);
   const clearBuyNow = useBuyNowStore((s) => s.clear);
+
+  const customer = useCustomerStore((s) => s.customer);
+  const customerLoaded = useCustomerStore((s) => s.loaded);
+  const refreshCustomer = useCustomerStore((s) => s.refresh);
+
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("new");
+  const [saveAddress, setSaveAddress] = useState(false);
+  const [addressLabel, setAddressLabel] = useState("Home");
+  const [prefilledForCustomerId, setPrefilledForCustomerId] = useState("");
 
   const items = useMemo(
     () => (isBuyNowMode ? (buyNowItem ? [buyNowItem] : []) : cartItems),
@@ -104,6 +117,47 @@ export function CheckoutClient({
     }
   };
 
+  const applySavedAddress = (addr: CustomerAddressDTO) => {
+    setSelectedAddressId(addr.id);
+    setSaveAddress(false);
+    setValue("fullName", addr.recipientName);
+    setValue("phone", addr.phone);
+    setValue("altPhone", addr.altPhone || "");
+    setValue("district", addr.district);
+    setValue("city", addr.district);
+    setValue("area", addr.area);
+    setValue("addressLine1", addr.addressLine1);
+    setValue("deliveryNote", addr.deliveryNote || "");
+    const isDhaka = addr.district.toLowerCase().includes("dhaka");
+    const zoneMatch = activeZones.find((z) =>
+      isDhaka
+        ? z.name.toLowerCase().includes("inside dhaka")
+        : z.name.toLowerCase().includes("outside dhaka")
+    );
+    if (zoneMatch) {
+      setSelectedZoneName(zoneMatch.name);
+      setValue("deliveryZoneName", zoneMatch.name);
+    }
+  };
+
+  useEffect(() => {
+    if (!customerLoaded) {
+      void refreshCustomer();
+    }
+  }, [customerLoaded, refreshCustomer]);
+
+  if (customer && prefilledForCustomerId !== customer.id) {
+    setPrefilledForCustomerId(customer.id);
+    const defAddr =
+      customer.addresses.find((a) => a.isDefault) || customer.addresses[0];
+    if (defAddr) {
+      applySavedAddress(defAddr);
+    } else {
+      setValue("fullName", customer.fullName);
+      setValue("phone", customer.phone);
+    }
+  }
+
   const handleApplyCoupon = async () => {
     const code = couponInput.trim().toUpperCase();
     if (!code) return;
@@ -163,6 +217,8 @@ export function CheckoutClient({
           city: values.city || values.district,
           deliveryZoneName: selectedZoneName,
           deliveryMethod: "standard_cod",
+          saveAddress: Boolean(customer && selectedAddressId === "new" && saveAddress),
+          addressLabel: addressLabel.trim() || "Home",
           idempotencyKey,
           discountCode: appliedCoupon?.code,
           items: items.map((i) => ({
@@ -204,11 +260,31 @@ export function CheckoutClient({
 
   return (
     <div className="page-container py-8 md:py-12">
-      <div className="mb-7">
-        <p className="eyebrow eyebrow-tick mb-2">
-          {isBuyNowMode ? "Express Purchase" : "Shopping Bag"}
-        </p>
-        <h1 className="section-heading text-3xl sm:text-4xl">Checkout</h1>
+      <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="eyebrow eyebrow-tick mb-2">
+            {isBuyNowMode ? "Express Purchase" : "Shopping Bag"}
+          </p>
+          <h1 className="section-heading text-3xl sm:text-4xl">Checkout</h1>
+        </div>
+        {!customer ? (
+          <Link
+            href={`/login?next=${encodeURIComponent(
+              isBuyNowMode ? "/checkout?mode=buy-now" : "/checkout"
+            )}`}
+            className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface px-4 py-2 text-xs font-semibold text-charcoal hover:border-bottle hover:text-bottle"
+          >
+            <User className="size-3.5 text-bottle" />
+            Have an account? Sign in for faster checkout
+          </Link>
+        ) : (
+          <div className="inline-flex items-center gap-2 rounded-full border border-bottle/25 bg-sage/30 px-4 py-1.5 text-xs font-semibold text-forest">
+            <span className="flex size-5 items-center justify-center rounded-full bg-bottle text-[10px] font-bold text-white">
+              {customer.initials}
+            </span>
+            Signed in as {customer.fullName}
+          </div>
+        )}
       </div>
 
       <form
@@ -217,6 +293,60 @@ export function CheckoutClient({
       >
         {/* Left Column: Contact, Delivery & Payment */}
         <div className="space-y-6 lg:col-span-7">
+          {/* Saved Address Picker for Registered Customers */}
+          {customer && customer.addresses.length > 0 && (
+            <section className="space-y-3 rounded-[16px] border border-line bg-surface p-5 sm:p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-base font-bold text-charcoal">
+                  <MapPin className="size-4 text-bottle" />
+                  Saved Delivery Addresses
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAddressId("new");
+                    setValue("addressLine1", "");
+                    setValue("area", "");
+                    setValue("deliveryNote", "");
+                  }}
+                  className="text-xs font-semibold text-bottle hover:underline"
+                >
+                  + Use a new address
+                </button>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {customer.addresses.map((addr) => {
+                  const active = selectedAddressId === addr.id;
+                  return (
+                    <button
+                      key={addr.id}
+                      type="button"
+                      onClick={() => applySavedAddress(addr)}
+                      className={`rounded-xl border p-3.5 text-left text-xs transition ${
+                        active
+                          ? "border-bottle bg-sage/35 ring-1 ring-bottle/25"
+                          : "border-line-strong bg-ivory/60 hover:border-bottle"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-charcoal">{addr.label}</span>
+                        {addr.isDefault && (
+                          <span className="rounded-full bg-bottle px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Default
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 font-medium text-charcoal">{addr.recipientName}</p>
+                      <p className="text-ink-muted">{addr.phone}</p>
+                      <p className="mt-0.5 line-clamp-2 text-ink-muted">
+                        {addr.addressLine1}, {addr.area}, {addr.district}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           {/* Contact Information */}
           <section className="space-y-4 rounded-[16px] border border-line bg-surface p-5 sm:p-6">
             <h2 className="section-heading text-lg">Contact Information</h2>
@@ -361,6 +491,34 @@ export function CheckoutClient({
                 placeholder="Landmark or preferred delivery time"
               />
             </div>
+
+            {customer && selectedAddressId === "new" && (
+              <div className="space-y-2.5 rounded-xl border border-line bg-ivory/70 p-3.5">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-charcoal">
+                  <input
+                    type="checkbox"
+                    checked={saveAddress}
+                    onChange={(e) => setSaveAddress(e.target.checked)}
+                    className="size-4 accent-bottle"
+                  />
+                  Save this delivery address to my DEKOY account
+                </label>
+                {saveAddress && (
+                  <div className="max-w-xs space-y-1">
+                    <Label htmlFor="checkout-addr-label" className="text-xs">
+                      Address Label
+                    </Label>
+                    <Input
+                      id="checkout-addr-label"
+                      value={addressLabel}
+                      onChange={(e) => setAddressLabel(e.target.value)}
+                      placeholder="Home, Office, etc."
+                      className="h-9 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Payment Method */}
@@ -442,15 +600,17 @@ export function CheckoutClient({
                   placeholder="Enter promo code"
                   className="h-10 text-xs"
                 />
-                <Button
+                <LoadingButton
                   type="button"
                   variant="brand-outline"
                   size="pill-sm"
+                  isLoading={couponLoading}
+                  loadingText="Applying..."
                   disabled={couponLoading || !couponInput.trim()}
                   onClick={handleApplyCoupon}
                 >
-                  {couponLoading ? "..." : "Apply"}
-                </Button>
+                  Apply
+                </LoadingButton>
               </div>
             )}
           </div>
@@ -487,15 +647,16 @@ export function CheckoutClient({
             </p>
           )}
 
-          <Button
+          <LoadingButton
             type="submit"
-            loading={isSubmitting}
+            isLoading={isSubmitting}
+            loadingText="Placing Order..."
             variant="brand"
             size="pill"
             className="w-full"
           >
             Place Order — {formatMoney(totalPayableMinor)}
-          </Button>
+          </LoadingButton>
 
           <p className="flex items-center justify-center gap-1.5 text-[11px] text-ink-muted">
             <ShieldCheck className="size-3.5 text-bottle" />

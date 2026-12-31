@@ -29,8 +29,8 @@ export function FeaturedEditorial() {
           <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:col-span-6">
             <div className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-forest-elevated">
               <Image
-                src="https://images.unsplash.com/photo-1516257984-b1b4d707412e?auto=format&fit=crop&w=900&q=85"
-                alt="DEKOY Bottle Green Edit menswear look"
+                src="/images/prod-hoodie-bottle.webp"
+                alt="DEKOY Bottle Green heavyweight cotton hoodie on oak wooden hanger"
                 fill
                 sizes="(min-width: 1024px) 22vw, 45vw"
                 className="object-cover"
@@ -38,8 +38,8 @@ export function FeaturedEditorial() {
             </div>
             <div className="relative mt-6 aspect-[3/4] overflow-hidden rounded-2xl bg-forest-elevated">
               <Image
-                src="https://images.unsplash.com/photo-1596755094514-f87e34085b2c?auto=format&fit=crop&w=900&q=85"
-                alt="DEKOY breathable cotton shirt detail"
+                src="/images/prod-shirt-ivory.webp"
+                alt="DEKOY Warm Ivory breathable linen-cotton shirt on wooden hanger"
                 fill
                 sizes="(min-width: 1024px) 22vw, 45vw"
                 className="object-cover"

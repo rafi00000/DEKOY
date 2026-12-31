@@ -9,8 +9,8 @@ export function BrandStory() {
         <div className="grid items-center gap-8 overflow-hidden rounded-3xl bg-sand/75 p-6 sm:p-10 lg:grid-cols-12 lg:gap-12 lg:p-14">
           <div className="relative aspect-[4/5] overflow-hidden rounded-2xl bg-subtle lg:col-span-5">
             <Image
-              src="https://images.unsplash.com/photo-1489987707025-afc232f7ea0f?auto=format&fit=crop&w=1000&q=85"
-              alt="DEKOY folded cotton and linen garments in warm studio light"
+              src="/images/editorial-brand-story.webp"
+              alt="DEKOY folded Bottle Green twill overshirt and stacked organic cotton garments on a wooden console"
               fill
               sizes="(min-width: 1024px) 38vw, 100vw"
               className="object-cover"

@@ -56,6 +56,7 @@ export interface CategoryDTO {
   image?: string;
   imageAlt?: string;
   productCount?: number;
+  subcategoryCount?: number;
   sortOrder: number;
   isActive?: boolean;
   isFeatured?: boolean;
@@ -73,6 +74,8 @@ export interface CollectionDTO {
   coverImage?: string;
   desktopBannerImage?: string;
   mobileBannerImage?: string;
+  productCount?: number;
+  isAutomatic?: boolean;
   sortOrder?: number;
   isActive?: boolean;
   isFeatured: boolean;

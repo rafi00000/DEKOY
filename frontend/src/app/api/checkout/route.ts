@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getCustomerSessionToken } from "@/lib/customerAuth";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import {
   CommerceConflictError,
@@ -35,7 +36,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const receipt = await MockCommerceAdapter.createOrder(parsed.data);
+    const customerToken = await getCustomerSessionToken();
+    const receipt = await MockCommerceAdapter.createOrder(parsed.data, customerToken);
     return NextResponse.json(receipt, { status: 201 });
   } catch (err) {
     if (err instanceof CommerceConflictError) {

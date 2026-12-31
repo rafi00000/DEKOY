@@ -28,7 +28,7 @@ router.get("/overview", route(async (req, res) => {
       .select("orderNumber status paymentStatus paymentMethod customer.fullName subtotalMinor discountMinor shippingMinor totalMinor refundMinor paymentCollectedMinor settledMinor courierDeductionsMinor settlementStatus items createdAt")
       .sort({ createdAt: -1, _id: -1 }).lean(),
     FinancialEntry.find({ ...filters.entries, entryType: { $in: ["other_income", "operating_expense", "inventory_purchase"] } })
-      .select("entryType category referenceNumber amountMinor transactionDate").lean(),
+      .select("entryType category referenceNumber amountMinor transactionDate fundingSource").lean(),
     Product.find({ deletedAt: null, status: "active" })
       .select("costPriceMinor lowStockThreshold variants.stock variants.costPriceMinor").lean(),
     SiteSettings.findOne({ key: "default" }).select("lowStockThreshold").lean(),

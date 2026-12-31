@@ -1,15 +1,19 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const { z } = require("zod");
-const { AuditLog, FinancialEntry, Order, Shareholder } = require("./models");
+const { AuditLog, Counter, FinancialEntry, Order, Shareholder } = require("./models");
 const {
   computeFinancialSummary,
   computeShareholderExpenseSummary,
+  buildFinancialTrend,
+  dhakaStartOfDayUtc,
   financialPeriodFilters,
   measureOrderSale,
   measureProductSales,
+  profitStatementRows,
   RECOGNIZED_STATUSES,
   resolveDateRange,
+  validDateKey,
   validateActiveOwnershipTotal,
 } = require("./financeEngine");
 
@@ -29,19 +33,8 @@ const EXPENSE_CATEGORIES = [
   "Other Operating Expenses",
 ];
 
-const DEFAULT_SHAREHOLDERS = [
-  { name: "Shareholder 1", ownershipPercent: 25, notes: "Founding partner", status: "active" },
-  { name: "Shareholder 2", ownershipPercent: 25, notes: "Founding partner", status: "active" },
-  { name: "Shareholder 3", ownershipPercent: 25, notes: "Founding partner", status: "active" },
-  { name: "Shareholder 4", ownershipPercent: 25, notes: "Founding partner", status: "active" },
-];
-
-async function ensureDefaultShareholders() {
-  const count = await Shareholder.countDocuments({});
-  if (count === 0) {
-    await Shareholder.insertMany(DEFAULT_SHAREHOLDERS);
-  }
-}
+const transactionDateSchema = z.string().datetime().or(z.string().refine(validDateKey));
+const parseTransactionDate = (value) => validDateKey(value) ? dhakaStartOfDayUtc(value) : new Date(value);
 
 function toShareholderDto(doc, expenseCount = 0) {
   return {
@@ -62,7 +55,7 @@ const entrySchema = z.object({
   title: z.string().trim().max(160).optional().default(""),
   category: z.string().trim().min(2).max(100),
   amountMinor: z.number().int().min(1),
-  transactionDate: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+  transactionDate: transactionDateSchema,
   paymentMethod: z.string().trim().max(40).default("cash"),
   paidByShareholderId: z.string().trim().nullable().optional(),
   fundingSource: z.enum(["business_fund", "personal_fund"]).optional().default("business_fund"),
@@ -136,7 +129,7 @@ router.get(
       isIncomeLedger ? [] : FinancialEntry.aggregate([
         { $match: filter },
         { $group: {
-          _id: { entryType: "$entryType", fundingSource: "$fundingSource" },
+          _id: { entryType: "$entryType", fundingSource: "$fundingSource", category: "$category" },
           amountMinor: { $sum: "$amountMinor" },
           count: { $sum: 1 },
         } },
@@ -168,6 +161,12 @@ router.get(
       ...row._id, amountMinor: row.amountMinor,
     }));
     const summary = computeFinancialSummary(visibleOrders, totalsRows);
+    const byCategory = new Map();
+    for (const row of totalsRows) {
+      if (!["operating_expense", "inventory_purchase"].includes(row.entryType)) continue;
+      const category = row.category || "Uncategorized";
+      byCategory.set(category, (byCategory.get(category) || 0) + row.amountMinor);
+    }
 
     res.setHeader("Cache-Control", "no-store");
     res.json({
@@ -176,6 +175,8 @@ router.get(
       total,
       page: safePage,
       limit: safeLimit,
+      categoryBreakdown: [...byCategory].map(([category, amountMinor]) => ({ category, amountMinor }))
+        .sort((a, b) => b.amountMinor - a.amountMinor),
       totalPages: Math.max(1, Math.ceil(total / safeLimit)),
       totals: {
         salesMinor: summary.orderSalesMinor,
@@ -196,7 +197,7 @@ router.get(
 router.post(
   "/finance/entries",
   route(async (req, res) => {
-    const parsed = entrySchema.safeParse(req.body);
+    const parsed = entrySchema.extend({ requestId: z.string().regex(/^[a-f0-9]{24}$/).optional() }).safeParse(req.body);
     if (!parsed.success) {
       return res
         .status(400)
@@ -204,6 +205,9 @@ router.post(
     }
 
     const data = { ...parsed.data };
+    if (data.fundingSource === "personal_fund" && (!data.paidByShareholderId || data.entryType === "other_income")) {
+      return res.status(400).json({ message: "Choose a shareholder for a personally funded expense." });
+    }
     let shareholderObjectId = null;
     let shareholderNameSnapshot = "";
 
@@ -222,12 +226,13 @@ router.post(
     }
 
     const actorEmail = req.admin?.email || "admin";
-    const created = await FinancialEntry.create({
+    const record = {
+      ...(data.requestId ? { _id: data.requestId } : {}),
       entryType: data.entryType,
       title: data.title || data.category,
       category: data.category,
       amountMinor: data.amountMinor,
-      transactionDate: new Date(data.transactionDate),
+      transactionDate: parseTransactionDate(data.transactionDate),
       paymentMethod: data.paymentMethod,
       paidByShareholderId: shareholderObjectId,
       paidByShareholderName: shareholderNameSnapshot,
@@ -237,7 +242,21 @@ router.post(
       referenceNumber: data.referenceNumber,
       createdBy: actorEmail,
       auditHistory: [{ action: "create", actorEmail, note: "Manual entry created" }],
-    });
+    };
+    let created;
+    try {
+      created = await FinancialEntry.create(record);
+    } catch (error) {
+      if (error.code !== 11000 || !data.requestId) throw error;
+      const existing = await FinancialEntry.findById(data.requestId).lean();
+      const sameRequest = existing && !existing.isDeleted && !existing.sourceOrderId
+        && ["createdBy", "entryType", "title", "category", "amountMinor", "paymentMethod",
+          "fundingSource", "description", "attachmentUrl", "referenceNumber"].every(key => existing[key] === record[key])
+        && String(existing.paidByShareholderId ?? "") === String(record.paidByShareholderId ?? "")
+        && existing.transactionDate.getTime() === record.transactionDate.getTime();
+      if (!sameRequest) return res.status(409).json({ message: "This transaction request was already used." });
+      return res.json({ ...existing, id: existing._id.toString() });
+    }
 
     await AuditLog.create({
       entityType: "finance",
@@ -274,7 +293,7 @@ router.patch(
     }
     const existing = await FinancialEntry.findOne({ _id: req.params.id, isDeleted: { $ne: true } });
     if (!existing) return res.status(404).json({ message: "Entry not found" });
-    if (existing.sourceOrderId) {
+    if (existing.sourceOrderId || existing.entryType === "sales_income") {
       return res.status(400).json({
         message: "Order-derived sales income cannot be manually edited; update the order instead.",
       });
@@ -288,10 +307,17 @@ router.patch(
       amountMinor: existing.amountMinor,
       category: existing.category,
       fundingSource: existing.fundingSource,
+      paidByShareholderId: existing.paidByShareholderId,
       paidByShareholderName: existing.paidByShareholderName,
     };
 
-    const update = { ...parsed.data };
+    // Zod applies defaults inside partial schemas. Keep omitted fields intact.
+    const update = Object.fromEntries(Object.entries(parsed.data).filter(([key]) => Object.hasOwn(req.body, key)));
+    const funding = update.fundingSource ?? existing.fundingSource;
+    const payer = update.paidByShareholderId === undefined ? existing.paidByShareholderId : update.paidByShareholderId;
+    if (funding === "personal_fund" && (!payer || (update.entryType ?? existing.entryType) === "other_income")) {
+      return res.status(400).json({ message: "Choose a shareholder for a personally funded expense." });
+    }
     if (update.paidByShareholderId !== undefined) {
       if (!update.paidByShareholderId) {
         existing.paidByShareholderId = null;
@@ -311,15 +337,17 @@ router.patch(
             .status(400)
             .json({ message: "Cannot reassign expense to an inactive shareholder." });
         }
-        existing.paidByShareholderId = sh._id;
-        existing.paidByShareholderName = sh.name;
+        if (String(existing.paidByShareholderId || "") !== String(sh._id)) {
+          existing.paidByShareholderId = sh._id;
+          existing.paidByShareholderName = sh.name;
+        }
       }
       delete update.paidByShareholderId;
     }
 
     Object.assign(existing, {
       ...update,
-      ...(update.transactionDate ? { transactionDate: new Date(update.transactionDate) } : {}),
+      ...(update.transactionDate ? { transactionDate: parseTransactionDate(update.transactionDate) } : {}),
     });
 
     const actorEmail = req.admin?.email || "admin";
@@ -343,6 +371,7 @@ router.patch(
         amountMinor: existing.amountMinor,
         category: existing.category,
         fundingSource: existing.fundingSource,
+        paidByShareholderId: existing.paidByShareholderId,
         paidByShareholderName: existing.paidByShareholderName,
       },
     }).catch(() => {});
@@ -363,9 +392,9 @@ router.delete(
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: "Invalid entry id" });
     }
-    const existing = await FinancialEntry.findById(req.params.id);
+    const existing = await FinancialEntry.findById(req.params.id).lean();
     if (!existing) return res.status(404).json({ message: "Entry not found" });
-    if (existing.sourceOrderId) {
+    if (existing.sourceOrderId || existing.entryType === "sales_income") {
       return res.status(400).json({
         message: "Order-derived income entries cannot be deleted manually.",
       });
@@ -373,10 +402,12 @@ router.delete(
 
     // Soft-delete / reversal: preserve historical financial audit trail
     const actorEmail = req.admin?.email || "admin";
-    existing.isDeleted = true;
-    existing.deletedAt = new Date();
-    existing.auditHistory.push({ action: "soft_delete", actorEmail, note: "Archived/reversed by admin" });
-    await existing.save();
+    const result = await FinancialEntry.updateOne(
+      { _id: existing._id, isDeleted: { $ne: true } },
+      { $set: { isDeleted: true, deletedAt: new Date() },
+        $push: { auditHistory: { action: "soft_delete", actorEmail, note: "Archived/reversed by admin" } } }
+    );
+    if (!result.modifiedCount) return res.json({ ok: true, softDeleted: true });
 
     await AuditLog.create({
       entityType: "finance",
@@ -416,11 +447,10 @@ const shareholderUpdateSchema = z.object({
 router.get(
   "/finance/shareholders",
   route(async (_req, res) => {
-    await ensureDefaultShareholders();
     const [shareholders, countAgg] = await Promise.all([
       Shareholder.find({}).sort({ status: 1, createdAt: 1 }).lean(),
       FinancialEntry.aggregate([
-        { $match: { isDeleted: { $ne: true }, paidByShareholderId: { $ne: null } } },
+        { $match: { paidByShareholderId: { $exists: true, $ne: null } } },
         { $group: { _id: "$paidByShareholderId", count: { $sum: 1 } } },
       ]),
     ]);
@@ -438,262 +468,147 @@ router.get(
   })
 );
 
-router.post(
-  "/finance/shareholders",
-  route(async (req, res) => {
-    await ensureDefaultShareholders();
-    const parsed = shareholderCreateSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res
-        .status(400)
-        .json({ message: "Invalid shareholder data", errors: parsed.error.flatten().fieldErrors });
-    }
+class OwnershipValidationError extends Error {
+  constructor(result) {
+    super(result.error);
+    this.result = result;
+  }
+}
 
-    const { name, ownershipPercent, notes, status, ownershipRebalance } = parsed.data;
-    const existing = await Shareholder.find({}).lean();
-    const rebalanceMap = new Map(
-      (ownershipRebalance || []).map((r) => [r.id, Number(r.ownershipPercent)])
-    );
-
-    const simulated = [
-      ...existing.map((s) => ({
-        status: s.status,
-        ownershipPercent: rebalanceMap.has(s._id.toString())
-          ? rebalanceMap.get(s._id.toString())
-          : s.ownershipPercent,
-      })),
-      { status, ownershipPercent: status === "active" ? ownershipPercent : 0 },
-    ];
-
-    const check = validateActiveOwnershipTotal(simulated);
-    if (!check.valid) {
-      return res.status(400).json({ message: check.message, totalPercent: check.totalPercent });
-    }
-
-    // Apply rebalance to existing shareholders first
-    for (const [id, pct] of rebalanceMap.entries()) {
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        await Shareholder.updateOne({ _id: id }, { $set: { ownershipPercent: pct } });
-      }
-    }
-
-    const created = await Shareholder.create({
-      name,
-      ownershipPercent: status === "active" ? ownershipPercent : 0,
-      notes,
-      status,
-      archivedAt: status === "inactive" ? new Date() : null,
+// Serialize roster mutations, including the first shareholder, across backend workers.
+async function mutateOwnership(change) {
+  try {
+    return await mongoose.connection.transaction(async (session) => {
+      await Counter.updateOne({ key: "finance_ownership" }, { $inc: { seq: 1 } }, { upsert: true, session });
+      const current = await Shareholder.find({}).session(session).lean();
+      const result = await change(current, session);
+      if (result.error) throw new OwnershipValidationError(result);
+      return result;
     });
+  } catch (error) {
+    if (error instanceof OwnershipValidationError) return error.result;
+    throw error;
+  }
+}
 
-    await AuditLog.create({
-      entityType: "shareholder",
-      entityId: created._id.toString(),
-      action: "create",
-      actorId: req.admin?.sub || "",
-      actorEmail: req.admin?.email || "admin",
-      summary: `Added shareholder ${created.name} (${created.ownershipPercent}% · ${created.status})`,
-    }).catch(() => {});
+function prepareOwnership(current, target, allocations, next) {
+  const eligible = new Set(current.filter((person) => person.status === "active" && String(person._id) !== target)
+    .map((person) => String(person._id)));
+  const changes = new Map();
+  for (const item of allocations || []) {
+    if (!eligible.has(item.id) || changes.has(item.id)) return { error: "Choose each other active shareholder at most once." };
+    changes.set(item.id, item.ownershipPercent);
+  }
+  const simulated = current.filter((person) => String(person._id) !== target).map((person) => ({
+    ...person, ownershipPercent: changes.get(String(person._id)) ?? person.ownershipPercent,
+  }));
+  if (next) simulated.push(next);
+  const check = validateActiveOwnershipTotal(simulated);
+  if (!check.valid) return { error: check.message, totalPercent: check.totalPercent };
+  return { changes, totalPercent: check.totalPercent };
+}
 
-    res.status(201).json(toShareholderDto(created));
-  })
-);
+async function applyOwnership(changes, session) {
+  if (!changes.size) return;
+  await Shareholder.bulkWrite([...changes].map(([id, ownershipPercent]) => ({
+    updateOne: { filter: { _id: id }, update: { $set: { ownershipPercent } } },
+  })), { session });
+}
 
-router.put(
-  "/finance/shareholders/ownership",
-  route(async (req, res) => {
-    const parsed = z
-      .object({
-        allocations: z.array(rebalanceItemSchema).min(1),
-      })
-      .safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ message: "Invalid ownership allocations" });
-    }
+async function ownershipAudit(req, entityId, action, summary, after) {
+  await AuditLog.create({
+    entityType: "shareholder", entityId, action, summary, after,
+    actorId: req.admin?.sub || "", actorEmail: req.admin?.email || "admin",
+  }).catch(() => {});
+}
 
-    const all = await Shareholder.find({}).lean();
-    const map = new Map(parsed.data.allocations.map((a) => [a.id, a.ownershipPercent]));
-    const simulated = all.map((s) => ({
-      status: s.status,
-      ownershipPercent: map.has(s._id.toString()) ? map.get(s._id.toString()) : s.ownershipPercent,
-    }));
+function ownershipError(res, result) {
+  return res.status(result.notFound ? 404 : 400).json({ message: result.error, totalPercent: result.totalPercent });
+}
 
-    const check = validateActiveOwnershipTotal(simulated);
-    if (!check.valid) {
-      return res.status(400).json({ message: check.message, totalPercent: check.totalPercent });
-    }
+router.post("/finance/shareholders", route(async (req, res) => {
+  const parsed = shareholderCreateSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Invalid shareholder data" });
+  const { name, ownershipPercent, notes, status, ownershipRebalance } = parsed.data;
+  const next = { name, ownershipPercent: status === "active" ? ownershipPercent : 0, notes, status,
+    archivedAt: status === "inactive" ? new Date() : null };
+  const result = await mutateOwnership(async (current, session) => {
+    const plan = prepareOwnership(current, null, ownershipRebalance, next);
+    if (plan.error) return plan;
+    await applyOwnership(plan.changes, session);
+    const [doc] = await Shareholder.create([next], { session });
+    return { shareholder: toShareholderDto(doc) };
+  });
+  if (result.error) return ownershipError(res, result);
+  await ownershipAudit(req, result.shareholder.id, "create", `Added shareholder ${name}`, result.shareholder);
+  res.status(201).json(result.shareholder);
+}));
 
-    for (const [id, pct] of map.entries()) {
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        await Shareholder.updateOne({ _id: id }, { $set: { ownershipPercent: pct } });
-      }
-    }
+router.put("/finance/shareholders/ownership", route(async (req, res) => {
+  const parsed = z.object({ allocations: z.array(rebalanceItemSchema).min(1) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Invalid ownership allocations" });
+  const result = await mutateOwnership(async (current, session) => {
+    const plan = prepareOwnership(current, null, parsed.data.allocations);
+    if (plan.error) return plan;
+    await applyOwnership(plan.changes, session);
+    return { totalPercent: plan.totalPercent };
+  });
+  if (result.error) return ownershipError(res, result);
+  await ownershipAudit(req, "ownership-split", "rebalance", "Updated shareholder ownership", parsed.data.allocations);
+  res.json({ ok: true, activeOwnershipTotal: result.totalPercent });
+}));
 
-    await AuditLog.create({
-      entityType: "shareholder",
-      entityId: "ownership-split",
-      action: "rebalance",
-      actorId: req.admin?.sub || "",
-      actorEmail: req.admin?.email || "admin",
-      summary: `Updated shareholder ownership split (total ${check.totalPercent}%)`,
-      after: parsed.data.allocations,
-    }).catch(() => {});
-
-    res.json({ ok: true, activeOwnershipTotal: check.totalPercent });
-  })
-);
-
-router.patch(
-  "/finance/shareholders/:id",
-  route(async (req, res) => {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid shareholder id" });
-    }
-    const parsed = shareholderUpdateSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ message: "Invalid shareholder update" });
-    }
-
-    const target = await Shareholder.findById(req.params.id);
-    if (!target) return res.status(404).json({ message: "Shareholder not found" });
-
-    const all = await Shareholder.find({}).lean();
-    const rebalanceMap = new Map(
-      (parsed.data.ownershipRebalance || []).map((r) => [r.id, Number(r.ownershipPercent)])
-    );
-
-    const nextStatus = parsed.data.status ?? target.status;
-    const nextPct =
-      nextStatus === "inactive"
-        ? 0
-        : parsed.data.ownershipPercent ?? target.ownershipPercent;
-
-    const simulated = all.map((s) => {
-      const sid = s._id.toString();
-      if (sid === req.params.id) {
-        return { status: nextStatus, ownershipPercent: nextPct };
-      }
-      return {
-        status: s.status,
-        ownershipPercent: rebalanceMap.has(sid) ? rebalanceMap.get(sid) : s.ownershipPercent,
-      };
-    });
-
-    const check = validateActiveOwnershipTotal(simulated);
-    if (!check.valid) {
-      return res.status(400).json({ message: check.message, totalPercent: check.totalPercent });
-    }
-
-    for (const [id, pct] of rebalanceMap.entries()) {
-      if (id !== req.params.id && mongoose.Types.ObjectId.isValid(id)) {
-        await Shareholder.updateOne({ _id: id }, { $set: { ownershipPercent: pct } });
-      }
-    }
-
-    const before = {
-      name: target.name,
-      ownershipPercent: target.ownershipPercent,
-      status: target.status,
+router.patch("/finance/shareholders/:id", route(async (req, res) => {
+  const id = req.params.id;
+  const parsed = shareholderUpdateSchema.safeParse(req.body);
+  if (!mongoose.Types.ObjectId.isValid(id) || !parsed.success) return res.status(400).json({ message: "Invalid shareholder update" });
+  const result = await mutateOwnership(async (current, session) => {
+    const target = current.find((person) => String(person._id) === id);
+    if (!target) return { error: "Shareholder not found", notFound: true };
+    const status = parsed.data.status ?? target.status;
+    const next = {
+      name: parsed.data.name ?? target.name, notes: parsed.data.notes ?? target.notes, status,
+      ownershipPercent: status === "active" ? parsed.data.ownershipPercent ?? target.ownershipPercent : 0,
+      archivedAt: status === "inactive" ? target.archivedAt || new Date() : null,
     };
+    const plan = prepareOwnership(current, id, parsed.data.ownershipRebalance, next);
+    if (plan.error) return plan;
+    await applyOwnership(plan.changes, session);
+    const doc = await Shareholder.findByIdAndUpdate(id, { $set: next }, { new: true, session, runValidators: true });
+    return { shareholder: toShareholderDto(doc) };
+  });
+  if (result.error) return ownershipError(res, result);
+  await ownershipAudit(req, id, "update", `Updated shareholder ${result.shareholder.name}`, result.shareholder);
+  res.json(result.shareholder);
+}));
 
-    if (parsed.data.name !== undefined) target.name = parsed.data.name;
-    if (parsed.data.notes !== undefined) target.notes = parsed.data.notes;
-    target.status = nextStatus;
-    target.ownershipPercent = nextPct;
-    target.archivedAt = nextStatus === "inactive" ? target.archivedAt || new Date() : null;
-    await target.save();
-
-    await AuditLog.create({
-      entityType: "shareholder",
-      entityId: target._id.toString(),
-      action: "update",
-      actorId: req.admin?.sub || "",
-      actorEmail: req.admin?.email || "admin",
-      summary: `Updated shareholder ${target.name} (${target.ownershipPercent}% · ${target.status})`,
-      before,
-      after: { name: target.name, ownershipPercent: target.ownershipPercent, status: target.status },
-    }).catch(() => {});
-
-    res.json(toShareholderDto(target));
-  })
-);
-
-router.delete(
-  "/finance/shareholders/:id",
-  route(async (req, res) => {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid shareholder id" });
+router.delete("/finance/shareholders/:id", route(async (req, res) => {
+  const id = req.params.id;
+  const parsed = z.object({ ownershipRebalance: z.array(rebalanceItemSchema).optional() }).safeParse(req.body ?? {});
+  if (!mongoose.Types.ObjectId.isValid(id) || !parsed.success) return res.status(400).json({ message: "Invalid shareholder removal" });
+  const result = await mutateOwnership(async (current, session) => {
+    const target = current.find((person) => String(person._id) === id);
+    if (!target) return { error: "Shareholder not found", notFound: true };
+    const plan = prepareOwnership(current, id, parsed.data.ownershipRebalance);
+    if (plan.error) return plan;
+    const archived = Boolean(await FinancialEntry.exists({ paidByShareholderId: target._id }).session(session));
+    await applyOwnership(plan.changes, session);
+    if (archived) {
+      await Shareholder.updateOne({ _id: id }, { $set: { status: "inactive", ownershipPercent: 0, archivedAt: target.archivedAt || new Date() } }, { session });
+    } else {
+      await Shareholder.deleteOne({ _id: id }, { session });
     }
-    const target = await Shareholder.findById(req.params.id);
-    if (!target) return res.status(404).json({ message: "Shareholder not found" });
-
-    const rebalanceList = Array.isArray(req.body?.ownershipRebalance)
-      ? req.body.ownershipRebalance
-      : [];
-    const rebalanceMap = new Map(
-      rebalanceList.map((r) => [String(r.id), Number(r.ownershipPercent)])
-    );
-
-    const remaining = await Shareholder.find({ _id: { $ne: target._id } }).lean();
-    const simulated = remaining.map((s) => ({
-      status: s.status,
-      ownershipPercent: rebalanceMap.has(s._id.toString())
-        ? rebalanceMap.get(s._id.toString())
-        : s.ownershipPercent,
-    }));
-
-    const check = validateActiveOwnershipTotal(simulated);
-    if (!check.valid) {
-      return res.status(400).json({
-        message: `${check.message} Rebalance remaining active shareholders to 100% before removing.`,
-        totalPercent: check.totalPercent,
-      });
-    }
-
-    for (const [id, pct] of rebalanceMap.entries()) {
-      if (mongoose.Types.ObjectId.isValid(id)) {
-        await Shareholder.updateOne({ _id: id }, { $set: { ownershipPercent: pct } });
-      }
-    }
-
-    // Preserve history: archive if any FinancialEntry references this shareholder
-    const hasHistory = await FinancialEntry.exists({ paidByShareholderId: target._id });
-    if (hasHistory) {
-      target.status = "inactive";
-      target.ownershipPercent = 0;
-      target.archivedAt = new Date();
-      await target.save();
-
-      await AuditLog.create({
-        entityType: "shareholder",
-        entityId: target._id.toString(),
-        action: "archive",
-        actorId: req.admin?.sub || "",
-        actorEmail: req.admin?.email || "admin",
-        summary: `Archived shareholder ${target.name} (preserved expense history)`,
-      }).catch(() => {});
-
-      return res.json({ ok: true, archived: true });
-    }
-
-    await Shareholder.findByIdAndDelete(target._id);
-    await AuditLog.create({
-      entityType: "shareholder",
-      entityId: target._id.toString(),
-      action: "delete",
-      actorId: req.admin?.sub || "",
-      actorEmail: req.admin?.email || "admin",
-      summary: `Removed shareholder ${target.name} (no expense history)`,
-    }).catch(() => {});
-
-    res.json({ ok: true, archived: false });
-  })
-);
+    return { archived, name: target.name };
+  });
+  if (result.error) return ownershipError(res, result);
+  await ownershipAudit(req, id, result.archived ? "archive" : "delete", `${result.archived ? "Archived" : "Removed"} shareholder ${result.name}`);
+  res.json({ ok: true, archived: result.archived });
+}));
 
 router.get(
   "/finance/shareholders/summary",
   route(async (req, res) => {
-    await ensureDefaultShareholders();
-    const { preset = "30d", from, to, shareholderId } = req.query;
+    const { preset = "30d", from, to, shareholderId, page } = req.query;
     const range = resolveDateRange({
       preset: String(preset),
       from: from ? String(from) : undefined,
@@ -704,25 +619,21 @@ router.get(
       isDeleted: { $ne: true },
       entryType: { $in: ["operating_expense", "inventory_purchase"] },
     };
-    if (!range.isAllTime) {
-      entryFilter.transactionDate = { $gte: range.startUtc, $lte: range.endUtc };
-    }
+    Object.assign(entryFilter, financialPeriodFilters(range).entries);
 
     const [shareholders, expenseEntries] = await Promise.all([
       Shareholder.find({}).sort({ status: 1, createdAt: 1 }).lean(),
-      FinancialEntry.find(entryFilter).sort({ transactionDate: -1, createdAt: -1 }).lean(),
+      FinancialEntry.find(entryFilter).sort({ transactionDate: -1, createdAt: -1, _id: -1 }).lean(),
     ]);
 
     const summary = computeShareholderExpenseSummary(shareholders, expenseEntries);
 
-    const historyEntries = (
-      shareholderId && mongoose.Types.ObjectId.isValid(String(shareholderId))
-        ? expenseEntries.filter(
-            (e) => String(e.paidByShareholderId || "") === String(shareholderId)
-          )
-        : expenseEntries
-    )
-      .slice(0, 150)
+    const historyMatches = expenseEntries.filter((entry) => entry.paidByShareholderId &&
+      (!shareholderId || String(entry.paidByShareholderId) === String(shareholderId)));
+    const historyPageSize = 25;
+    const pageIndex = Math.max(0, (Number.parseInt(page, 10) || 1) - 1);
+    const historyEntries = historyMatches
+      .slice(pageIndex * historyPageSize, (pageIndex + 1) * historyPageSize)
       .map((e) => ({
         id: e._id.toString(),
         title: e.title || e.category,
@@ -744,6 +655,8 @@ router.get(
       range: { preset: range.preset, from: range.fromKey, to: range.toKey },
       summary,
       history: historyEntries,
+      historyTotal: historyMatches.length,
+      historyPageSize,
     });
   })
 );
@@ -864,6 +777,8 @@ router.get(
     res.json({
       range: { preset: range.preset, from: range.fromKey, to: range.toKey },
       summary,
+      trend: buildFinancialTrend(orders, entries, range, { financialStatement: true }),
+      statement: profitStatementRows(summary),
       expensesByCategory: Array.from(expByCat.entries())
         .map(([category, amountMinor]) => ({ category, amountMinor }))
         .sort((a, b) => b.amountMinor - a.amountMinor),

@@ -204,9 +204,9 @@ function outstandingCodFilter() {
   };
 }
 
-function buildFinancialTrend(orders, entries, range, { daily = false } = {}) {
+function buildFinancialTrend(orders, entries, range, { daily = false, financialStatement = false } = {}) {
   const days = Math.ceil((range.endUtc - range.startUtc + 1) / DAY_MS);
-  const granularity = daily ? "day" : days === 1 ? "hour" : days <= 31 ? "day" : days <= 366 ? "week" : days <= 2192 ? "month" : "year";
+  const granularity = daily ? "day" : days === 1 ? "hour" : days <= 31 ? "day" : days <= (financialStatement ? 120 : 366) ? "week" : (financialStatement && range.isAllTime) || days <= 2192 ? "month" : "year";
   const step = { hour: HOUR_MS, day: DAY_MS, week: 7 * DAY_MS }[granularity];
   const start = range.startUtc.getTime();
   const groups = new Map();
@@ -350,6 +350,8 @@ function computeFinancialSummary(orders, financialEntries) {
   let otherIncomeMinor = 0;
   let operatingExpensesMinor = 0;
   let inventoryPurchasesMinor = 0;
+  let personalOperatingExpensesMinor = 0;
+  let personalInventoryPurchasesMinor = 0;
   let returnRelatedExpensesMinor = 0;
 
   for (const entry of financialEntries) {
@@ -358,6 +360,7 @@ function computeFinancialSummary(orders, financialEntries) {
       otherIncomeMinor += entry.amountMinor || 0;
     } else if (entry.entryType === "operating_expense") {
       operatingExpensesMinor += entry.amountMinor || 0;
+      if (entry.fundingSource === "personal_fund") personalOperatingExpensesMinor += entry.amountMinor || 0;
       if (
         String(entry.category || "").toLowerCase().includes("return") ||
         String(entry.referenceNumber || "").startsWith("RET-") ||
@@ -368,6 +371,7 @@ function computeFinancialSummary(orders, financialEntries) {
     } else if (entry.entryType === "inventory_purchase") {
       // Tracked separately from operating expenses to prevent double-counting COGS
       inventoryPurchasesMinor += entry.amountMinor || 0;
+      if (entry.fundingSource === "personal_fund") personalInventoryPurchasesMinor += entry.amountMinor || 0;
     }
   }
 
@@ -443,6 +447,10 @@ function computeFinancialSummary(orders, financialEntries) {
     totalExpensesMinor: cogsMinor + operatingExpensesMinor,
     returnRelatedExpensesMinor,
     inventoryPurchasesMinor,
+    personalOperatingExpensesMinor,
+    personalInventoryPurchasesMinor,
+    businessOperatingExpensesMinor: operatingExpensesMinor - personalOperatingExpensesMinor,
+    businessInventoryPurchasesMinor: inventoryPurchasesMinor - personalInventoryPurchasesMinor,
     totalRecognizedRevenueMinor,
     netProfitMinor,
     netProfitMarginPct,
@@ -468,10 +476,11 @@ function validateActiveOwnershipTotal(shareholders) {
       message: "At least one active shareholder is required with 100% total ownership.",
     };
   }
-  const totalPercent = Number(
-    active.reduce((sum, s) => sum + Number(s.ownershipPercent || 0), 0).toFixed(2)
-  );
-  const valid = Math.abs(totalPercent - 100) <= 0.01;
+  const values = active.map((shareholder) => Number(shareholder.ownershipPercent));
+  const validPrecision = values.every((value) => Number.isFinite(value) && value >= 0 && value <= 100 && Math.abs(value * 100 - Math.round(value * 100)) < 1e-8);
+  const totalPoints = values.reduce((sum, value) => sum + Math.round(value * 100), 0);
+  const totalPercent = Number.isFinite(totalPoints) ? totalPoints / 100 : 0;
+  const valid = validPrecision && totalPoints === 10000;
   return {
     valid,
     totalPercent,
@@ -479,6 +488,23 @@ function validateActiveOwnershipTotal(shareholders) {
       ? "Valid"
       : `Total active shareholder ownership must equal 100% (currently ${totalPercent}%).`,
   };
+}
+
+function profitStatementRows(summary) {
+  return [
+    ["Product sales", summary.grossSalesMinor],
+    ["Discounts", -summary.discountsMinor],
+    ["Product refunds and returns", -summary.productRefundsMinor],
+    ["Net product sales", summary.netSalesRevenueMinor],
+    ["Product cost (COGS)", -summary.cogsMinor],
+    ["Gross profit", summary.grossProfitMinor],
+    ["Delivery income after refunds", summary.recognizedShippingMinor],
+    ["Other business income", summary.otherIncomeMinor],
+    ["Operating expenses", -summary.operatingExpensesMinor],
+    ["Total income", summary.totalRecognizedRevenueMinor],
+    ["Total P&L costs", summary.totalExpensesMinor],
+    [summary.netProfitMinor < 0 ? "Net loss" : "Net profit", summary.netProfitMinor],
+  ];
 }
 
 /**
@@ -623,6 +649,7 @@ module.exports = {
   DHAKA_OFFSET_MS,
   toDhakaDateKey,
   resolveDateRange,
+  dhakaStartOfDayUtc,
   validDateKey,
   financialPeriodFilters,
   ORDER_STATUS_GROUPS,
@@ -633,6 +660,7 @@ module.exports = {
   measureOrderPayment,
   measureProductSales,
   buildFinancialTrend,
+  profitStatementRows,
   computeFinancialSummary,
   validateActiveOwnershipTotal,
   computeShareholderExpenseSummary,

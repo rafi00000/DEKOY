@@ -1,7 +1,7 @@
 const express = require("express");
 const { FinancialEntry, Order, Product, ReturnRequest } = require("./models");
 const {
-  buildFinancialTrend, computeFinancialSummary, financialPeriodFilters, measureOrderSale,
+  buildFinancialTrend, computeFinancialSummary, financialPeriodFilters, measureOrderSale, profitStatementRows,
   measureProductSales, RECOGNIZED_STATUSES, resolveDateRange, toDhakaDateKey,
 } = require("./financeEngine");
 
@@ -141,7 +141,25 @@ router.get(
     let csv = "";
     let filename = `dekoy-${report}-${range.fromKey}-to-${range.toKey}.csv`;
 
-    if (report === "orders" || report === "sales" || report === "profit") {
+    if (report === "pnl") {
+      const filters = financialPeriodFilters(range);
+      const [orders, entries] = await Promise.all([
+        Order.find(filters.orders).lean(),
+        FinancialEntry.find(filters.entries).lean(),
+      ]);
+      const summary = computeFinancialSummary(orders, entries);
+      const rows = profitStatementRows(summary).map(([label, amount]) => [
+        label, (amount / 100).toFixed(2),
+        summary.missingCostUnits && /product cost|gross profit|P&L costs|net profit|net loss/i.test(label) ? "Known product costs only" : "",
+      ]);
+      const margin = summary.totalRecognizedRevenueMinor > 0 && !summary.missingCostUnits
+        ? `${summary.netProfitMarginPct}%` : "N/A";
+      csv = toCsv(["Line item", "Amount (BDT)", "Notes"], [
+        ...rows,
+        ["Profit margin", "", margin],
+        ["Missing product costs", "", `${summary.missingCostUnits} units`],
+      ]);
+    } else if (report === "orders" || report === "sales" || report === "profit") {
       const filter = {
         createdAt: { $gte: range.startUtc, $lte: range.endUtc },
         ...(report !== "orders" ? { status: { $in: RECOGNIZED_STATUSES } } : {}),

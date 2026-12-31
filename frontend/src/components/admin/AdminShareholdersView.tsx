@@ -1,45 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import {
-  Archive,
-  CheckCircle2,
-  Edit3,
-  ExternalLink,
-  Info,
-  PieChart as PieIcon,
-  Plus,
-  RefreshCw,
-  Scale,
-  Trash2,
-  Users,
-  Wallet,
-  X,
-} from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { useState } from "react";
 import { toast } from "sonner";
 import { formatMoney } from "@/lib/money";
-import {
-  DateRangeFilter,
-  type DateRangeValue,
-} from "@/components/admin/DateRangeFilter";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import {
+  FinanceDateFilter, FinanceHeader, FinancePeriod, FinanceStatus, FinanceSummary,
+  financeDate, financeDialog, financeField, financePanel, financeQuery,
+  initialFinanceRange, useFinanceData,
+} from "./FinanceUi";
 
 interface ShareholderRecord {
   id: string;
@@ -88,6 +58,8 @@ interface SummaryPayload {
       count: number;
     }>;
   };
+  historyTotal: number;
+  historyPageSize: number;
   history: Array<{
     id: string;
     title: string;
@@ -104,16 +76,6 @@ interface SummaryPayload {
     attachmentUrl: string;
   }>;
 }
-
-const CHART_COLORS = [
-  "#006A4E",
-  "#003D2E",
-  "#4C8B74",
-  "#8BAE9C",
-  "#C4A47C",
-  "#6C7D74",
-  "#2F5D50",
-];
 
 function distributeEqually(ids: string[]): Record<string, string> {
   if (ids.length === 0) return {};
@@ -133,15 +95,18 @@ function distributeEqually(ids: string[]): Record<string, string> {
 }
 
 export function AdminShareholdersView() {
-  const [range, setRange] = useState<DateRangeValue>(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return { preset: "30d", from: today, to: today };
-  });
-  const [roster, setRoster] = useState<ShareholderRecord[]>([]);
-  const [summaryData, setSummaryData] = useState<SummaryPayload | null>(null);
+  const [range, setRange] = useState(initialFinanceRange);
   const [selectedHistoryShareholder, setSelectedHistoryShareholder] = useState("all");
-  const [loading, setLoading] = useState(true);
+  const [historyPage, setHistoryPage] = useState(1);
   const [reloadTick, setReloadTick] = useState(0);
+  const query = financeQuery(range);
+  if (selectedHistoryShareholder !== "all") query.set("shareholderId", selectedHistoryShareholder);
+  query.set("page", String(historyPage));
+  const rosterResult = useFinanceData<{ shareholders: ShareholderRecord[] }>("/api/admin/finance/shareholders", reloadTick);
+  const summaryResult = useFinanceData<SummaryPayload>(`/api/admin/finance/shareholders/summary?${query}`, reloadTick);
+  const roster = rosterResult.data?.shareholders ?? [];
+  const summaryData = summaryResult.data;
+  const loading = rosterResult.loading || summaryResult.loading;
 
   // Add/Edit Shareholder modal
   const [editorMode, setEditorMode] = useState<"create" | "edit" | null>(null);
@@ -161,44 +126,7 @@ export function AdminShareholdersView() {
   const [removeTarget, setRemoveTarget] = useState<ShareholderRecord | null>(null);
   const [removeRebalance, setRemoveRebalance] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    let cancelled = false;
-    const qs = new URLSearchParams({ preset: range.preset });
-    if (range.preset === "custom") {
-      qs.set("from", range.from);
-      qs.set("to", range.to);
-    }
-    if (selectedHistoryShareholder !== "all") {
-      qs.set("shareholderId", selectedHistoryShareholder);
-    }
-
-    Promise.all([
-      fetch("/api/admin/finance/shareholders", { cache: "no-store" }),
-      fetch(`/api/admin/finance/shareholders/summary?${qs.toString()}`, {
-        cache: "no-store",
-      }),
-    ])
-      .then(async ([rRes, sRes]) => {
-        const rJson = rRes.ok ? await rRes.json() : null;
-        const sJson = sRes.ok ? await sRes.json() : null;
-        if (!cancelled) {
-          if (rJson?.shareholders) setRoster(rJson.shareholders);
-          if (sJson) setSummaryData(sJson);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [range, selectedHistoryShareholder, reloadTick]);
-
-  const refresh = useCallback(() => {
-    setLoading(true);
-    setReloadTick((t) => t + 1);
-  }, []);
+  const refresh = () => setReloadTick(tick=>tick+1);
 
   const activeRoster = roster.filter((r) => r.status === "active");
 
@@ -247,7 +175,7 @@ export function AdminShareholdersView() {
   const openRemoveModal = (sh: ShareholderRecord) => {
     setRemoveTarget(sh);
     const remainingActive = activeRoster.filter((r) => r.id !== sh.id);
-    setRemoveRebalance(distributeEqually(remainingActive.map((r) => r.id)));
+    setRemoveRebalance(sh.status === "active" ? distributeEqually(remainingActive.map((r) => r.id)) : {});
   };
 
   const editorActiveTotal = (() => {
@@ -258,7 +186,7 @@ export function AdminShareholdersView() {
 
   const handleSaveShareholder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (Math.abs(editorActiveTotal - 100) > 0.01) {
+    if (editorActiveTotal !== 100) {
       toast.error(`Active ownership must total 100% (currently ${editorActiveTotal}%).`);
       return;
     }
@@ -294,6 +222,8 @@ export function AdminShareholdersView() {
       toast.success(editorMode === "edit" ? "Shareholder updated" : "Shareholder added");
       setEditorMode(null);
       refresh();
+    } catch {
+      toast.error("Could not save the shareholder change. Try again.");
     } finally {
       setSaving(false);
     }
@@ -307,7 +237,7 @@ export function AdminShareholdersView() {
 
   const handleSaveSplit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (Math.abs(splitTotal - 100) > 0.01) {
+    if (splitTotal !== 100) {
       toast.error(`Total active ownership must equal 100% (currently ${splitTotal}%).`);
       return;
     }
@@ -330,6 +260,8 @@ export function AdminShareholdersView() {
       toast.success("Ownership split updated to 100%");
       setSplitOpen(false);
       refresh();
+    } catch {
+      toast.error("Could not save the shareholder change. Try again.");
     } finally {
       setSaving(false);
     }
@@ -343,7 +275,7 @@ export function AdminShareholdersView() {
 
   const handleConfirmRemove = async () => {
     if (!removeTarget) return;
-    if (removeTarget.status === "active" && Math.abs(removeRebalanceTotal - 100) > 0.01) {
+    if (removeTarget.status === "active" && removeRebalanceTotal !== 100) {
       toast.error(`Remaining active ownership must equal 100% (currently ${removeRebalanceTotal}%).`);
       return;
     }
@@ -370,779 +302,168 @@ export function AdminShareholdersView() {
           : `${removeTarget.name} removed`
       );
       setRemoveTarget(null);
+      if (selectedHistoryShareholder === removeTarget.id && !json.archived) setSelectedHistoryShareholder("all");
+      setHistoryPage(1);
       refresh();
+    } catch {
+      toast.error("Could not save the shareholder change. Try again.");
     } finally {
       setSaving(false);
     }
   };
 
-  const s = summaryData?.summary;
-  const barChartData = (s?.shareholders ?? []).map((sh) => ({
-    name: sh.name,
-    personal: Math.round(sh.personalFundedMinor / 100),
-    business: Math.round(sh.businessFundedMinor / 100),
-  }));
-  const pieData = (s?.categoryBreakdown ?? []).map((c) => ({
-    category: c.category,
-    amount: Math.round(c.amountMinor / 100),
-  }));
+  const summary = summaryData?.summary;
+  const contributing = summary?.shareholders.filter(person=>person.status === "active" || person.personalFundedMinor > 0) ?? [];
+  const highest = Math.max(1,...contributing.map(person=>person.personalFundedMinor));
+  const pages = Math.max(1,Math.ceil((summaryData?.historyTotal ?? 0)/(summaryData?.historyPageSize ?? 25)));
+  const showHistory = (id: string) => { setSelectedHistoryShareholder(id);setHistoryPage(1); };
+  const ownership = activeRoster.reduce((sum,person)=>sum+person.ownershipPercent,0);
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="eyebrow eyebrow-tick mb-1.5">Finance · Ownership & Spending</p>
-          <h1 className="section-heading text-3xl">Shareholders & Expense Tracking</h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Manage DEKOY ownership percentages (always totaling 100%) and track partner-funded vs.
-            business-funded expenses in BDT (Asia/Dhaka).
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <DateRangeFilter
-            value={range}
-            onChange={(next) => {
-              setLoading(true);
-              setRange(next);
-            }}
-            loading={loading}
-            includeAllTime
-          />
-          <Button type="button" variant="brand-outline" size="pill-sm" onClick={openSplitModal}>
-            <Scale className="size-3.5" />
-            Adjust Split (100%)
-          </Button>
-          <Button type="button" variant="brand" size="pill-sm" onClick={openCreate}>
-            <Plus className="size-3.5" />
-            Add Shareholder
-          </Button>
-        </div>
+  return <div className="space-y-4 sm:space-y-5">
+    <FinanceHeader title="Shareholders" description="Track personal spending and manage ownership.">
+      <FinanceDateFilter value={range} onChange={value=>{setRange(value);setHistoryPage(1);}} />
+      <Button type="button" variant="outline" className="min-h-11" disabled={!activeRoster.length} onClick={openSplitModal}>Adjust ownership</Button>
+      <Button type="button" variant="brand" className="min-h-11" disabled={!rosterResult.data} onClick={openCreate}>Add shareholder</Button>
+    </FinanceHeader>
+    <FinancePeriod range={summaryData?.range} />
+    <FinanceSummary cards={[
+      {label:"Total Personal Contributions",amount:summary?.personalFundedMinor},
+      {label:"Equal Share per Person",amount:summary?.activeShareholderCount ? summary.equalPersonalBenchmarkMinor : undefined,
+        note:summary?.activeShareholderCount ? `Informational comparison across ${summary.activeShareholderCount} active shareholders` : "Informational comparison"},
+    ]} />
+    <FinanceStatus loading={loading} error={rosterResult.error || summaryResult.error} onRetry={refresh} />
+    <section aria-labelledby="shareholder-roster">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="shareholder-roster" className="text-lg font-semibold">Shareholder Roster</h2>
+        {!!activeRoster.length && <p className={`text-sm ${Math.round(ownership*100) === 10000 ? "text-ink-muted" : "text-destructive"}`}>{Number(ownership.toFixed(2))}% active ownership</p>}
       </div>
-
-      {/* KPI Summary Strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Total Tracked Expenses</span>
-            <Wallet className="size-4 text-bottle" />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-charcoal">
-            {formatMoney(s?.totalExpensesMinor ?? 0)}
-          </p>
-          <p className="text-[11px] text-ink-muted">
-            OpEx {formatMoney(s?.operatingExpensesMinor ?? 0)} · Stock{" "}
-            {formatMoney(s?.inventoryPurchasesMinor ?? 0)}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-bottle/30 bg-forest p-5 text-ivory">
-          <div className="flex items-center justify-between text-xs text-sage">
-            <span>Personally Funded Expenses</span>
-            <Users className="size-4 text-sage" />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-white">
-            {formatMoney(s?.personalFundedMinor ?? 0)}
-          </p>
-          <p className="text-[11px] text-sage">Out-of-pocket by shareholders (not revenue)</p>
-        </div>
-
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Paid from Business Fund</span>
-            <CheckCircle2 className="size-4 text-bottle" />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-charcoal">
-            {formatMoney(s?.businessFundedMinor ?? 0)}
-          </p>
-          <p className="text-[11px] text-ink-muted">Spent from DEKOY business funds</p>
-        </div>
-
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs text-ink-muted">
-            <span>Equal Contribution Benchmark</span>
-            <Scale className="size-4 text-bottle" />
-          </div>
-          <p className="mt-2 text-2xl font-semibold text-forest">
-            {formatMoney(s?.equalPersonalBenchmarkMinor ?? 0)}
-          </p>
-          <p className="text-[11px] text-ink-muted">
-            Per active shareholder ({s?.activeShareholderCount ?? activeRoster.length} active)
-          </p>
-        </div>
-      </div>
-
-      {/* Informational Notice */}
-      <div className="flex items-start gap-3 rounded-2xl border border-bottle/20 bg-sage/30 px-4 py-3 text-xs text-forest">
-        <Info className="mt-0.5 size-4 shrink-0 text-bottle" />
-        <p>
-          <strong>Ownership & Contribution Separation:</strong> Expense contributions never
-          automatically modify ownership percentages, are never counted as sales revenue, and
-          contribution differences against the equal benchmark are strictly informational (they do
-          not create automatic debts or liabilities).
-        </p>
-      </div>
-
-      {/* Shareholders Table & Contribution Breakdown */}
-      <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-charcoal">
-              Shareholders & Contribution Summary ({roster.length})
-            </h2>
-            <p className="text-xs text-ink-muted">
-              Click any shareholder row to filter their individual expense history below.
-            </p>
-          </div>
-          <Button type="button" variant="ghost" size="pill-sm" onClick={refresh}>
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-line bg-ivory/70 text-ink-muted">
-                <th className="px-3 py-2.5 font-semibold">Shareholder</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Ownership</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Personal Fund</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Business Fund</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Total Paid</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Share of Personal</th>
-                <th className="px-3 py-2.5 text-right font-semibold">vs. Equal Benchmark</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {roster.map((sh) => {
-                const stat = s?.shareholders.find((x) => x.shareholderId === sh.id);
-                const diff = stat?.differenceFromEqualMinor ?? 0;
-                const isSelected = selectedHistoryShareholder === sh.id;
-                return (
-                  <tr
-                    key={sh.id}
-                    onClick={() =>
-                      setSelectedHistoryShareholder((prev) => (prev === sh.id ? "all" : sh.id))
-                    }
-                    className={`cursor-pointer transition-colors hover:bg-ivory/60 ${
-                      isSelected ? "bg-sage/25" : ""
-                    }`}
-                  >
-                    <td className="px-3 py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-charcoal">{sh.name}</span>
-                        <Badge variant={sh.status === "active" ? "sage" : "sand"}>
-                          {sh.status}
-                        </Badge>
-                      </div>
-                      {sh.notes && <p className="mt-0.5 text-[11px] text-ink-muted">{sh.notes}</p>}
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold text-forest">
-                      {sh.ownershipPercent}%
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold text-bottle">
-                      {formatMoney(stat?.personalFundedMinor ?? 0)}
-                    </td>
-                    <td className="px-3 py-3 text-right text-ink-muted">
-                      {formatMoney(stat?.businessFundedMinor ?? 0)}
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold text-charcoal">
-                      {formatMoney(stat?.totalPaidMinor ?? 0)}
-                      <span className="block text-[10px] font-normal text-ink-muted">
-                        {stat?.expenseCount ?? 0} txn
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold text-charcoal">
-                      {stat?.personalSharePct ?? 0}%
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold">
-                      {sh.status !== "active" ? (
-                        <span className="text-ink-muted">—</span>
-                      ) : diff === 0 ? (
-                        <span className="text-ink-muted">Even (৳0)</span>
-                      ) : diff > 0 ? (
-                        <span className="text-bottle">+{formatMoney(diff)}</span>
-                      ) : (
-                        <span className="text-amber-800">-{formatMoney(Math.abs(diff))}</span>
-                      )}
-                    </td>
-                    <td
-                      className="px-3 py-3 text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          title={`Edit ${sh.name}`}
-                          onClick={() => openEdit(sh)}
-                        >
-                          <Edit3 className="size-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          title={sh.expenseCount > 0 ? `Archive ${sh.name}` : `Remove ${sh.name}`}
-                          onClick={() => openRemoveModal(sh)}
-                          className="text-destructive"
-                        >
-                          {sh.expenseCount > 0 ? (
-                            <Archive className="size-3.5" />
-                          ) : (
-                            <Trash2 className="size-3.5" />
-                          )}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Charts Row: Shareholder Comparison + Category Breakdown */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-          <div>
-            <h2 className="text-sm font-semibold text-charcoal">
-              Shareholder-Wise Expense Comparison (৳)
-            </h2>
-            <p className="text-xs text-ink-muted">
-              Personal out-of-pocket funding vs. business fund spending per shareholder
-            </p>
-          </div>
-          {barChartData.every((d) => d.personal === 0 && d.business === 0) ? (
-            <div className="flex h-60 items-center justify-center text-xs text-ink-muted">
-              No shareholder-attributed expenses recorded in this period.
-            </div>
-          ) : (
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={barChartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E4E7E2" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar
-                    dataKey="personal"
-                    name="Personal Fund (৳)"
-                    fill="#006A4E"
-                    radius={[4, 4, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="business"
-                    name="Business Fund (৳)"
-                    fill="#8BAE9C"
-                    radius={[4, 4, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-2xl border border-line bg-surface p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-charcoal flex items-center gap-1.5">
-                <PieIcon className="size-4 text-bottle" />
-                Expense Category Breakdown (৳)
-              </h2>
-              <p className="text-xs text-ink-muted">Spending distribution for selected range</p>
-            </div>
-          </div>
-          {pieData.length === 0 ? (
-            <div className="flex h-60 items-center justify-center text-xs text-ink-muted">
-              No expenses recorded in this date range.
-            </div>
-          ) : (
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={pieData}
-                    dataKey="amount"
-                    nameKey="category"
-                    innerRadius={45}
-                    outerRadius={80}
-                    paddingAngle={2}
-                  >
-                    {pieData.map((_, idx) => (
-                      <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Individual Expense History */}
-      <section className="rounded-2xl border border-line bg-surface p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-charcoal">
-              Shareholder Expense History ({summaryData?.history.length ?? 0})
-            </h2>
-            <p className="text-xs text-ink-muted">
-              Preserves historical partner attribution even after renames or archiving.
-            </p>
-          </div>
-          <select
-            aria-label="Filter history by shareholder"
-            value={selectedHistoryShareholder}
-            onChange={(e) => {
-              setLoading(true);
-              setSelectedHistoryShareholder(e.target.value);
-            }}
-            className="h-9 rounded-xl border border-line-strong bg-ivory px-3 text-xs font-semibold"
-          >
-            <option value="all">All Shareholders</option>
-            {roster.map((sh) => (
-              <option key={sh.id} value={sh.id}>
-                {sh.name} ({sh.status})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-line bg-ivory/70 text-ink-muted">
-                <th className="px-3 py-2.5 font-semibold">Date</th>
-                <th className="px-3 py-2.5 font-semibold">Expense</th>
-                <th className="px-3 py-2.5 font-semibold">Paid By</th>
-                <th className="px-3 py-2.5 font-semibold">Funding Source</th>
-                <th className="px-3 py-2.5 font-semibold">Method</th>
-                <th className="px-3 py-2.5 text-right font-semibold">Amount</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {(summaryData?.history ?? []).length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-8 text-center text-ink-muted">
-                    No expense history matches this filter and date range.
-                  </td>
-                </tr>
-              ) : (
-                summaryData?.history.map((h) => (
-                  <tr key={h.id}>
-                    <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">
-                      {new Date(h.transactionDate).toLocaleDateString("en-GB")}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <p className="font-semibold text-charcoal">{h.title}</p>
-                      <p className="text-[11px] text-ink-muted">
-                        {h.category}
-                        {h.entryType === "inventory_purchase" ? " · Stock Purchase" : ""}
-                        {h.referenceNumber ? ` · Ref: ${h.referenceNumber}` : ""}
-                        {h.attachmentUrl && (
-                          <>
-                            {" · "}
-                            <a
-                              href={h.attachmentUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 text-bottle hover:underline"
-                            >
-                              Receipt <ExternalLink className="size-3" />
-                            </a>
-                          </>
-                        )}
-                      </p>
-                    </td>
-                    <td className="px-3 py-2.5 font-medium text-charcoal">
-                      {h.paidByShareholderName}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <Badge variant={h.fundingSource === "personal_fund" ? "default" : "sand"}>
-                        {h.fundingSource === "personal_fund" ? "Personal Fund" : "Business Fund"}
-                      </Badge>
-                    </td>
-                    <td className="px-3 py-2.5 uppercase text-[11px] text-ink-muted">
-                      {h.paymentMethod}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-semibold text-charcoal">
-                      {formatMoney(h.amountMinor)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Add / Edit Shareholder Modal */}
-      {editorMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/50 p-4">
-          <form
-            onSubmit={handleSaveShareholder}
-            className="max-h-[90svh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-line bg-surface p-6 shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h2 className="text-lg font-semibold text-charcoal">
-                {editorMode === "create" ? "Add Shareholder" : `Edit: ${editTarget?.name}`}
-              </h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setEditorMode(null)}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="sh-name">Shareholder Name *</Label>
-                <Input
-                  id="sh-name"
-                  required
-                  value={shName}
-                  onChange={(e) => setShName(e.target.value)}
-                  placeholder="Full name"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="sh-status">Status</Label>
-                <select
-                  id="sh-status"
-                  value={shStatus}
-                  onChange={(e) => {
-                    const next = e.target.value as "active" | "inactive";
-                    setShStatus(next);
-                    if (next === "inactive") setShPct("0");
-                  }}
-                  className="flex h-11 w-full rounded-[12px] border border-line-strong bg-surface px-3 text-sm"
-                >
-                  <option value="active">Active</option>
-                  <option value="inactive">Inactive / Archived</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="sh-pct">Ownership Percentage (%)</Label>
-              <Input
-                id="sh-pct"
-                type="number"
-                step="0.01"
-                min={0}
-                max={100}
-                disabled={shStatus === "inactive"}
-                value={shPct}
-                onChange={(e) => setShPct(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="sh-notes">Notes (Optional)</Label>
-              <Textarea
-                id="sh-notes"
-                rows={2}
-                value={shNotes}
-                onChange={(e) => setShNotes(e.target.value)}
-                placeholder="Role, partnership notes..."
-              />
-            </div>
-
-            {/* Rebalance Active Shareholders to 100% */}
-            {Object.keys(rebalanceMap).length > 0 && (
-              <div className="space-y-2.5 rounded-xl border border-line bg-ivory p-4">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold text-charcoal">
-                    Active Ownership Split (Must Total 100%)
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const activeIds = Object.keys(rebalanceMap);
-                      const allIds = shStatus === "active" ? [...activeIds, "__self__"] : activeIds;
-                      const eq = distributeEqually(allIds);
-                      if (shStatus === "active") {
-                        setShPct(eq.__self__ ?? "0");
-                        delete eq.__self__;
-                      }
-                      setRebalanceMap(eq);
-                    }}
-                    className="text-[11px] font-semibold text-bottle hover:underline"
-                  >
-                    Split equally
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {Object.entries(rebalanceMap).map(([id, val]) => {
-                    const person = roster.find((r) => r.id === id);
-                    return (
-                      <div key={id} className="flex items-center justify-between gap-3 text-xs">
-                        <span className="truncate font-medium text-charcoal">
-                          {person?.name ?? id}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            max={100}
-                            value={val}
-                            onChange={(e) =>
-                              setRebalanceMap((prev) => ({ ...prev, [id]: e.target.value }))
-                            }
-                            className="h-8 w-24 text-right text-xs"
-                          />
-                          <span className="text-ink-muted">%</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center justify-between border-t border-line pt-2 text-xs font-semibold">
-                  <span>Total Active Ownership</span>
-                  <span
-                    className={
-                      Math.abs(editorActiveTotal - 100) <= 0.01
-                        ? "text-bottle"
-                        : "text-destructive"
-                    }
-                  >
-                    {editorActiveTotal}% / 100%
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 border-t border-line pt-4">
-              <Button
-                type="button"
-                variant="brand-outline"
-                size="pill-sm"
-                onClick={() => setEditorMode(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={saving || Math.abs(editorActiveTotal - 100) > 0.01}
-                variant="brand"
-                size="pill-sm"
-              >
-                {saving ? "Saving..." : "Save Shareholder"}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Adjust Ownership Split Modal */}
-      {splitOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/50 p-4">
-          <form
-            onSubmit={handleSaveSplit}
-            className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h2 className="text-lg font-semibold text-charcoal">Adjust Ownership Split</h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setSplitOpen(false)}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-ink-muted">Active shareholders must sum to exactly 100%.</span>
-              <button
-                type="button"
-                onClick={() => setSplitAlloc(distributeEqually(activeRoster.map((r) => r.id)))}
-                className="font-semibold text-bottle hover:underline"
-              >
-                Split equally
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              {activeRoster.map((sh) => (
-                <div key={sh.id} className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-charcoal">{sh.name}</span>
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      value={splitAlloc[sh.id] ?? "0"}
-                      onChange={(e) =>
-                        setSplitAlloc((prev) => ({ ...prev, [sh.id]: e.target.value }))
-                      }
-                      className="h-9 w-24 text-right text-sm"
-                    />
-                    <span className="text-xs text-ink-muted">%</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between rounded-xl bg-ivory px-4 py-2.5 text-sm font-semibold">
-              <span>Total Ownership</span>
-              <span className={Math.abs(splitTotal - 100) <= 0.01 ? "text-bottle" : "text-destructive"}>
-                {splitTotal}% / 100%
+      {rosterResult.data && !roster.length && <p className={financePanel}>No shareholders have been added.</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {roster.map(person=>{
+          const stats = summary?.shareholders.find(row=>row.shareholderId === person.id);
+          const diff = stats?.differenceFromEqualMinor;
+          const progress = !stats ? 0 : stats.equalBenchmarkMinor > 0 ? Math.round(stats.personalFundedMinor/stats.equalBenchmarkMinor*100) : 0;
+          const active = person.status === "active";
+          return <article key={person.id} className={`${financePanel} flex flex-col justify-between`}>
+            <button className="min-h-11 w-full text-left hover:text-bottle" type="button" aria-pressed={selectedHistoryShareholder === person.id} onClick={()=>{
+              showHistory(person.id);
+              document.getElementById("shareholder-history")?.focus();
+            }}>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-sage text-sm font-bold text-forest">{person.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join("").toUpperCase()}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]"><span className="block font-semibold">{person.name}</span><span className="block text-sm text-ink-muted">{active ? `${person.ownershipPercent}% ownership` : "Archived"}</span></span>
               </span>
+              <span className="mt-3 block text-xl font-bold tabular-nums [overflow-wrap:anywhere]">{stats ? formatMoney(stats.personalFundedMinor) : "—"}</span>
+              <span className="block text-sm text-ink-muted">Personally contributed</span>
+              {active && !!stats?.equalBenchmarkMinor && <>
+                <progress aria-label={`${progress}% of equal share`} value={Math.min(progress,100)} max={100} className="mt-2 block h-2 w-full accent-bottle" />
+                <span className="mt-1 block text-sm text-ink-muted">{progress}% of equal share</span>
+              </>}
+              <span className="mt-1 block text-sm text-ink-muted">{active && diff !== undefined ? diff === 0 ? "At equal share" : `${formatMoney(Math.abs(diff))} ${diff < 0 ? "below" : "above"} equal share` : "View expense history"}</span>
+            </button>
+            <div className="mt-2 flex flex-wrap gap-1 border-t border-line pt-1">
+              <Button type="button" variant="ghost" size="sm" className="min-h-11" onClick={()=>openEdit(person)}>Edit</Button>
+              {(active || person.expenseCount === 0) && <Button type="button" variant="ghost" size="sm" className="min-h-11 text-destructive" onClick={()=>openRemoveModal(person)}>{person.expenseCount ? "Archive" : "Remove"}</Button>}
             </div>
-
-            <div className="flex justify-end gap-2 border-t border-line pt-4">
-              <Button
-                type="button"
-                variant="brand-outline"
-                size="pill-sm"
-                onClick={() => setSplitOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={saving || Math.abs(splitTotal - 100) > 0.01}
-                variant="brand"
-                size="pill-sm"
-              >
-                {saving ? "Saving..." : "Save Ownership Split"}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Remove / Archive Shareholder Modal */}
-      {removeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/50 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-line pb-3">
-              <h2 className="text-lg font-semibold text-charcoal">
-                {removeTarget.expenseCount > 0 ? "Archive Shareholder" : "Remove Shareholder"}
-              </h2>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => setRemoveTarget(null)}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-
-            <p className="text-xs leading-relaxed text-ink-muted">
-              {removeTarget.expenseCount > 0 ? (
-                <>
-                  <strong>{removeTarget.name}</strong> has{" "}
-                  <strong>{removeTarget.expenseCount}</strong> historical expense record(s). They
-                  will be <strong>archived (marked inactive)</strong> rather than deleted so all
-                  financial history stays preserved.
-                </>
-              ) : (
-                <>
-                  <strong>{removeTarget.name}</strong> has no expense history and will be removed
-                  from the shareholder roster.
-                </>
-              )}
-            </p>
-
-            {removeTarget.status === "active" && Object.keys(removeRebalance).length > 0 && (
-              <div className="space-y-2.5 rounded-xl border border-line bg-ivory p-4">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-charcoal">Rebalance Remaining Active (%)</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRemoveRebalance(distributeEqually(Object.keys(removeRebalance)))
-                    }
-                    className="font-semibold text-bottle hover:underline"
-                  >
-                    Split equally
-                  </button>
-                </div>
-                {Object.entries(removeRebalance).map(([id, val]) => {
-                  const person = roster.find((r) => r.id === id);
-                  return (
-                    <div key={id} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-charcoal">{person?.name ?? id}</span>
-                      <div className="flex items-center gap-1">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          max={100}
-                          value={val}
-                          onChange={(e) =>
-                            setRemoveRebalance((prev) => ({ ...prev, [id]: e.target.value }))
-                          }
-                          className="h-8 w-24 text-right text-xs"
-                        />
-                        <span>%</span>
-                      </div>
-                    </div>
-                  );
-                })}
-                <div className="flex justify-between border-t border-line pt-2 text-xs font-semibold">
-                  <span>Remaining Total</span>
-                  <span
-                    className={
-                      Math.abs(removeRebalanceTotal - 100) <= 0.01
-                        ? "text-bottle"
-                        : "text-destructive"
-                    }
-                  >
-                    {removeRebalanceTotal}% / 100%
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 border-t border-line pt-4">
-              <Button
-                type="button"
-                variant="brand-outline"
-                size="pill-sm"
-                onClick={() => setRemoveTarget(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                disabled={
-                  saving ||
-                  (removeTarget.status === "active" && Math.abs(removeRebalanceTotal - 100) > 0.01)
-                }
-                variant="brand"
-                size="pill-sm"
-                onClick={handleConfirmRemove}
-              >
-                {saving
-                  ? "Processing..."
-                  : removeTarget.expenseCount > 0
-                    ? "Archive Shareholder"
-                    : "Confirm Remove"}
-              </Button>
-            </div>
+          </article>;
+        })}
+      </div>
+    </section>
+    {!!contributing.length && <section className={financePanel}>
+      <h2 className="text-lg font-semibold">Personal Contributions by Shareholder</h2>
+      <ul className="mt-3 grid gap-3">
+        {contributing.map(person=><li key={person.shareholderId} className="min-w-0">
+          <div className="flex flex-wrap justify-between gap-x-3 text-sm"><span>{person.name}</span><span className="font-semibold tabular-nums">{formatMoney(person.personalFundedMinor)}</span></div>
+          <div aria-hidden="true" className="mt-1 h-2 rounded-full bg-ivory"><div className="h-full rounded-full bg-bottle" style={{width:`${person.personalFundedMinor/highest*100}%`}} /></div>
+        </li>)}
+      </ul>
+    </section>}
+    <section className={financePanel}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="shareholder-history" tabIndex={-1} className="text-lg font-semibold">Expense History</h2>
+        <select className={`${financeField} w-auto max-w-full`} aria-label="Expense history shareholder" value={selectedHistoryShareholder} onChange={event=>showHistory(event.target.value)}>
+          <option value="all">All shareholders</option>{roster.map(person=><option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+      </div>
+      {summaryData && !summaryData.history.length && <p className="text-sm text-ink-muted">No shareholder expenses for this selection.</p>}
+      <ul className="divide-y divide-line">
+        {summaryData?.history.map(row=><li key={row.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <time className="order-3 text-ink-muted sm:order-none" dateTime={row.transactionDate}>{financeDate(row.transactionDate)}</time>
+          <div className="order-1 min-w-0 [overflow-wrap:anywhere] sm:order-none"><p className="font-semibold">{row.title}</p><p className="text-ink-muted">{row.category}</p></div>
+          <div className="order-4 text-ink-muted sm:order-none">{row.paidByShareholderName}<p>{row.fundingSource === "personal_fund" ? "Personal funds" : "Business funds"}</p></div>
+          <span className="order-2 text-right font-semibold tabular-nums sm:order-none">{formatMoney(row.amountMinor)}</span>
+          {(row.description || row.referenceNumber || row.attachmentUrl) && <details className="order-5 col-span-full text-ink-muted">
+            <summary className="flex min-h-11 cursor-pointer items-center text-bottle">Expense details</summary>
+            {row.description && <p className="[overflow-wrap:anywhere]">{row.description}</p>}
+            {row.referenceNumber && <p className="[overflow-wrap:anywhere]">Reference · {row.referenceNumber}</p>}
+            {row.attachmentUrl.startsWith("https://") && <a className="text-bottle underline" href={row.attachmentUrl} target="_blank" rel="noreferrer">View attachment</a>}
+          </details>}
+        </li>)}
+      </ul>
+      {pages>1 && <nav aria-label="Expense history pages" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span>Page {historyPage} of {pages}</span><div className="flex gap-2"><Button variant="outline" disabled={historyPage<=1} onClick={()=>setHistoryPage(historyPage-1)}>Previous</Button><Button variant="outline" disabled={historyPage>=pages} onClick={()=>setHistoryPage(historyPage+1)}>Next</Button></div>
+      </nav>}
+    </section>
+    <Dialog open={!!editorMode} onOpenChange={open=>{if(!open && !saving)setEditorMode(null);}}>
+      {editorMode && <DialogContent className={financeDialog}>
+        <DialogTitle>{editorMode === "create" ? "Add Shareholder" : "Edit Shareholder"}</DialogTitle>
+        <DialogDescription>Active ownership must add up to 100%.</DialogDescription>
+        <form className="mt-4 grid gap-3" onSubmit={handleSaveShareholder}>
+          <label className="grid gap-1 text-sm">Name<input className={financeField} required maxLength={120} value={shName} onChange={event=>setShName(event.target.value)} /></label>
+          <label className="grid gap-1 text-sm">Status<select className={financeField} value={shStatus} onChange={event=>setShStatus(event.target.value as "active" | "inactive")}><option value="active">Active</option><option value="inactive">Archived</option></select></label>
+          {shStatus === "active" && <OwnershipField name={shName || "New shareholder"} value={shPct} onChange={setShPct} />}
+          <OwnershipFields values={rebalanceMap} people={roster} onChange={setRebalanceMap} />
+          <p className="text-sm font-semibold">Active ownership · {editorActiveTotal}%</p>
+          <label className="grid gap-1 text-sm">Note (optional)<textarea className={`${financeField} py-2`} maxLength={500} value={shNotes} onChange={event=>setShNotes(event.target.value)} /></label>
+          <SaveActions saving={saving} disabled={editorActiveTotal !== 100} cancel={()=>setEditorMode(null)} />
+        </form>
+      </DialogContent>}
+    </Dialog>
+    <Dialog open={splitOpen} onOpenChange={open=>{if(!saving)setSplitOpen(open);}}>
+      {splitOpen && <DialogContent className={financeDialog}>
+        <DialogTitle>Adjust Ownership</DialogTitle>
+        <DialogDescription>Active ownership must add up to 100%.</DialogDescription>
+        <form className="mt-4 grid gap-3" onSubmit={handleSaveSplit}>
+          <OwnershipFields values={splitAlloc} people={roster} onChange={setSplitAlloc} />
+          <p className="text-sm font-semibold">Active ownership · {splitTotal}%</p>
+          <SaveActions saving={saving} disabled={splitTotal !== 100} cancel={()=>setSplitOpen(false)} />
+        </form>
+      </DialogContent>}
+    </Dialog>
+    <Dialog open={!!removeTarget} onOpenChange={open=>{if(!open && !saving)setRemoveTarget(null);}}>
+      {removeTarget && <DialogContent className={financeDialog}>
+        <DialogTitle>{removeTarget.expenseCount ? "Archive" : "Remove"} Shareholder</DialogTitle>
+        <DialogDescription>{removeTarget.expenseCount ? `${removeTarget.name} will be archived and their expense history will be kept.` : `${removeTarget.name} will be removed from the roster.`}</DialogDescription>
+        <div className="mt-4 grid gap-3">
+          {removeTarget.status === "active" && <>
+            <OwnershipFields values={removeRebalance} people={roster} onChange={setRemoveRebalance} />
+            <p className="text-sm font-semibold">{Object.keys(removeRebalance).length ? `Remaining ownership · ${removeRebalanceTotal}%` : "Add another active shareholder before removing the last one."}</p>
+          </>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="ghost" disabled={saving} onClick={()=>setRemoveTarget(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" className="min-h-11" disabled={saving || (removeTarget.status === "active" && removeRebalanceTotal !== 100)} onClick={handleConfirmRemove}>
+              {saving ? "Saving…" : removeTarget.expenseCount ? "Archive" : "Remove"}
+            </Button>
           </div>
         </div>
-      )}
-    </div>
-  );
+      </DialogContent>}
+    </Dialog>
+  </div>;
+}
+
+function OwnershipField({name,value,onChange}: {name:string;value:string;onChange:(value:string)=>void}) {
+  return <label className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-2 text-sm">
+    <span className="[overflow-wrap:anywhere]">{name} (%)</span><input type="number" min={0} max={100} step=".01" required className={financeField} value={value} onChange={event=>onChange(event.target.value)} />
+  </label>;
+}
+
+function OwnershipFields({values,people,onChange}: {values:Record<string,string>;people:ShareholderRecord[];onChange:(values:Record<string,string>)=>void}) {
+  if (!Object.keys(values).length) return null;
+  return <div className="grid gap-2">
+    {Object.entries(values).map(([id,value])=><OwnershipField key={id} name={people.find(person=>person.id===id)?.name || "Shareholder"} value={value} onChange={next=>onChange({...values,[id]:next})} />)}
+  </div>;
+}
+
+function SaveActions({saving,disabled,cancel}: {saving:boolean;disabled:boolean;cancel:()=>void}) {
+  return <div className="flex justify-end gap-2"><Button type="button" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button><Button type="submit" variant="brand" className="min-h-11" disabled={saving || disabled}>{saving ? "Saving…" : "Save"}</Button></div>;
 }

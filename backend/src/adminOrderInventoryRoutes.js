@@ -11,7 +11,7 @@ const {
   ReturnRequest,
   SiteSettings,
 } = require("./models");
-const { ORDER_STATUS_GROUPS, outstandingCodFilter, PENDING_RETURN_STATUSES, resolveDateRange } = require("./financeEngine");
+const { measureOrderSale, ORDER_STATUS_GROUPS, outstandingCodFilter, PENDING_RETURN_STATUSES, resolveDateRange } = require("./financeEngine");
 const {
   PRE_SHIPMENT_STATUSES,
   computePaymentStatus,
@@ -485,13 +485,7 @@ router.patch(
       if (order.settlementStatus === "not_applicable") {
         order.settlementStatus = "pending";
       }
-      const netIncomeMinor = Math.max(
-        0,
-        (order.subtotalMinor || 0) -
-          (order.discountMinor || 0) +
-          (order.shippingMinor || 0) -
-          (order.refundMinor || 0)
-      );
+      const sale = measureOrderSale({ ...order.toObject(), status: nextStatus });
       await FinancialEntry.findOneAndUpdate(
         { sourceOrderId: order._id },
         {
@@ -507,7 +501,7 @@ router.patch(
             createdBy: actorEmail,
           },
           $set: {
-            amountMinor: netIncomeMinor,
+            amountMinor: sale.orderSalesMinor,
             isDeleted: false,
           },
         },
@@ -973,16 +967,10 @@ router.post(
     await order.save();
 
     // Update order-derived sales_income entry cleanly
-    const netIncomeMinor = Math.max(
-      0,
-      (order.subtotalMinor || 0) -
-        (order.discountMinor || 0) +
-        (order.shippingMinor || 0) -
-        (order.refundMinor || 0)
-    );
+    const sale = measureOrderSale(order);
     await FinancialEntry.updateOne(
       { sourceOrderId: order._id },
-      { $set: { amountMinor: netIncomeMinor } }
+      { $set: { amountMinor: sale?.orderSalesMinor ?? 0 } }
     ).catch(() => {});
 
     await AuditLog.create({

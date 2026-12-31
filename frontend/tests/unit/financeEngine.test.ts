@@ -163,6 +163,41 @@ describe("DEKOY Finance Engine (Asia/Dhaka & P&L Rules)", () => {
     })).toEqual({ receivedMinor: 0, dueMinor: 0 });
   });
 
+  it("reconciles the finance statement and separates shareholder funding from business outflows", () => {
+    const order = {
+      status: "delivered", totalMinor: 51000, subtotalMinor: 50000, shippingMinor: 1000,
+      items: [{ quantity: 1, unitCostMinor: 10000 }],
+    };
+    const entries = [
+      { entryType: "other_income", amountMinor: 2000 },
+      { entryType: "operating_expense", amountMinor: 9000, fundingSource: "personal_fund" },
+      { entryType: "operating_expense", amountMinor: 3000, fundingSource: "business_fund" },
+      { entryType: "inventory_purchase", amountMinor: 12000, fundingSource: "personal_fund" },
+      { entryType: "inventory_purchase", amountMinor: 15000, fundingSource: "business_fund" },
+      { entryType: "sales_income", amountMinor: 51000 },
+    ];
+    const summary = finance.computeFinancialSummary([order], entries);
+    expect(summary).toMatchObject({
+      totalRecognizedRevenueMinor: 53000, totalExpensesMinor: 22000, netProfitMinor: 31000,
+      personalOperatingExpensesMinor: 9000, businessOperatingExpensesMinor: 3000,
+      personalInventoryPurchasesMinor: 12000, businessInventoryPurchasesMinor: 15000,
+    });
+    expect(Object.fromEntries(finance.profitStatementRows(summary))).toMatchObject({
+      "Total income": 53000, "Total P&L costs": 22000, "Net profit": 31000,
+    });
+    expect(finance.dhakaStartOfDayUtc("2026-12-31").toISOString()).toBe("2026-12-30T18:00:00.000Z");
+  });
+
+  it("requires active ownership to total exactly 100% at two-decimal precision", () => {
+    const check = (...values: number[]) => finance.validateActiveOwnershipTotal(
+      values.map(ownershipPercent => ({status:"active", ownershipPercent}))
+    );
+    expect(check(33.33, 33.33, 33.34).valid).toBe(true);
+    expect(check(33.33, 33.33, 33.33).valid).toBe(false);
+    expect(check(50, 50.01).valid).toBe(false);
+    expect(check(49.995, 50.005).valid).toBe(false);
+  });
+
   it("uses Dhaka report buckets and reconciles exact minor units across all presets", () => {
     const now = new Date("2026-12-30T18:15:00.000Z"); // Dec 31 just after midnight in Dhaka
     const orders = [

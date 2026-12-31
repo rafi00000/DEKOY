@@ -386,7 +386,7 @@ export function AdminShell({
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={cn(
-          "hidden shrink-0 transition-[width] duration-200 ease-out lg:block",
+          "hidden shrink-0 transition-[width] duration-200 ease-out motion-reduce:transition-none lg:block",
           collapsed ? "w-[72px]" : "w-64"
         )}
       >
@@ -411,7 +411,7 @@ export function AdminShell({
                 <button
                   type="button"
                   aria-label="Open admin menu"
-                  className="inline-flex size-10 items-center justify-center rounded-full text-charcoal hover:bg-subtle lg:hidden"
+                  className="inline-flex size-11 shrink-0 items-center justify-center rounded-full text-charcoal hover:bg-subtle lg:hidden"
                 >
                   <Menu className="size-5" />
                 </button>
@@ -473,7 +473,10 @@ export function AdminShell({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-7 sm:px-8 sm:py-8">
+        <main className={cn(
+          "mx-auto w-full flex-1",
+          pathname === "/admin" ? "max-w-[106rem] px-3 py-4 sm:px-6 sm:py-6 xl:px-8" : "max-w-7xl px-4 py-7 sm:px-8 sm:py-8"
+        )}>
           {children}
         </main>
       </div>

@@ -32,5 +32,8 @@ export async function proxyAdminRequest(
   if (res.ok && options.revalidateCatalog) {
     revalidateCatalogCache();
   }
-  return NextResponse.json(data, { status: res.status });
+  return NextResponse.json(data, {
+    status: res.status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }

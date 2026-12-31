@@ -39,14 +39,16 @@ interface AnalyticsPayload {
     unpaidCodReceivablesMinor: number;
     pendingCourierSettlementsMinor: number;
     totalSettledMinor: number;
-    productRefundsMinor: number;
+    orderRefundsMinor: number;
+    averageOrderValueMinor: number;
     returnRelatedExpensesMinor: number;
     netProfitMinor: number;
+    missingCostUnits: number;
   };
   dailySeries: Array<{
     date: string;
     revenue: number;
-    netProfit: number;
+    netProfit: number | null;
     income: number;
     expenses: number;
     orders: number;
@@ -72,7 +74,7 @@ interface AnalyticsPayload {
     category: string;
     units: number;
     revenue: number;
-    profit: number;
+    profit: number | null;
   }>;
 }
 
@@ -94,8 +96,9 @@ const EXPORT_REPORTS = [
   { key: "profit", label: "Profit CSV" },
 ] as const;
 
-export function AdminAnalyticsView() {
+export function AdminAnalyticsView({ initialRange }: { initialRange?: DateRangeValue }) {
   const [range, setRange] = useState<DateRangeValue>(() => {
+    if (initialRange) return initialRange;
     const today = new Date().toISOString().slice(0, 10);
     return { preset: "30d", from: today, to: today };
   });
@@ -185,7 +188,7 @@ export function AdminAnalyticsView() {
 
       {/* COD Lifecycle & Settlement KPI Strip */}
       {data?.lifecycleSummary && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <div className="rounded-2xl border border-line bg-surface p-4">
             <p className="text-[11px] text-ink-muted">Delivery Success Rate</p>
             <p className="mt-1 text-xl font-bold text-bottle">
@@ -232,11 +235,18 @@ export function AdminAnalyticsView() {
           <div className="rounded-2xl border border-line bg-surface p-4">
             <p className="text-[11px] text-ink-muted">Total Refunds</p>
             <p className="mt-1 text-xl font-bold text-destructive">
-              {formatMoney(data.lifecycleSummary.productRefundsMinor)}
+              {formatMoney(data.lifecycleSummary.orderRefundsMinor)}
             </p>
             <p className="text-[10px] text-ink-muted">
               Return costs: {formatMoney(data.lifecycleSummary.returnRelatedExpensesMinor)}
             </p>
+          </div>
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-[11px] text-ink-muted">Average Order Value</p>
+            <p className="mt-1 text-xl font-bold text-forest">
+              {formatMoney(data.lifecycleSummary.averageOrderValueMinor)}
+            </p>
+            <p className="text-[10px] text-ink-muted">Net product sales per delivered order</p>
           </div>
         </div>
       )}
@@ -247,6 +257,9 @@ export function AdminAnalyticsView() {
           <div>
             <h2 className="text-sm font-semibold text-charcoal">Revenue vs. Net Profit Trend (৳)</h2>
             <p className="text-xs text-ink-muted">Daily recognized revenue and net profit</p>
+            {!!data?.lifecycleSummary?.missingCostUnits && (
+              <p className="mt-1 text-sm text-amber-900">Profit is unavailable for days with missing product costs.</p>
+            )}
           </div>
           {daily.length === 0 ? (
             <div className="flex h-64 items-center justify-center text-xs text-ink-muted">

@@ -11,7 +11,7 @@ const {
   ReturnRequest,
   SiteSettings,
 } = require("./models");
-const { resolveDateRange } = require("./financeEngine");
+const { ORDER_STATUS_GROUPS, outstandingCodFilter, PENDING_RETURN_STATUSES, resolveDateRange } = require("./financeEngine");
 const {
   PRE_SHIPMENT_STATUSES,
   computePaymentStatus,
@@ -123,6 +123,8 @@ router.get(
     const {
       q = "",
       status = "",
+      group = "",
+      outstandingCod = "",
       paymentStatus = "",
       settlementStatus = "",
       returnStatus = "",
@@ -145,7 +147,9 @@ router.get(
         filter.createdAt = { $gte: range.startUtc, $lte: range.endUtc };
       }
     }
-    if (status) filter.status = String(status);
+    if (Object.hasOwn(ORDER_STATUS_GROUPS, group)) filter.status = { $in: ORDER_STATUS_GROUPS[group] };
+    else if (status) filter.status = String(status);
+    if (outstandingCod === "1") Object.assign(filter, outstandingCodFilter());
     if (paymentStatus) filter.paymentStatus = String(paymentStatus);
     if (settlementStatus) filter.settlementStatus = String(settlementStatus);
     if (returnStatus) filter.returnStatus = String(returnStatus);
@@ -172,8 +176,9 @@ router.get(
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
     const safePage = Math.max(1, Number(page) || 1);
 
+    const wantsTotal = req.query.paginated === "1";
     const [total, list] = await Promise.all([
-      Order.countDocuments(filter),
+      wantsTotal ? Order.countDocuments(filter) : 0,
       Order.find(filter)
         .sort({ createdAt: -1 })
         .skip((safePage - 1) * safeLimit)
@@ -184,7 +189,7 @@ router.get(
     const items = list.map((o) => ({ ...o, id: o._id.toString() }));
     res.setHeader("Cache-Control", "no-store");
     // Support both paginated callers (?paginated=1) and legacy array callers cleanly
-    if (req.query.paginated === "1") {
+    if (wantsTotal) {
       return res.json({
         items,
         total,
@@ -1381,7 +1386,8 @@ router.get(
   route(async (req, res) => {
     const { status = "", q = "" } = req.query;
     const filter = {};
-    if (status) filter.status = String(status);
+    if (status === "open") filter.status = { $in: PENDING_RETURN_STATUSES };
+    else if (status) filter.status = String(status);
     if (String(q).trim()) {
       const rx = new RegExp(String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       filter.$or = [{ returnNumber: rx }, { orderNumber: rx }, { reason: rx }];

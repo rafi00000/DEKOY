@@ -90,6 +90,13 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
     "operating_expense"
   );
   const [entries, setEntries] = useState<FinanceEntry[]>([]);
+  const [totals, setTotals] = useState<{
+    incomeMinor: number;
+    salesMinor: number;
+    otherIncomeMinor: number;
+    expensesMinor: number;
+    personalMinor: number;
+  } | null>(null);
   const [shareholders, setShareholders] = useState<ShareholderOption[]>([]);
   const [categories, setCategories] = useState<string[]>(DEFAULT_EXPENSE_CATEGORIES);
   const [loading, setLoading] = useState(true);
@@ -170,6 +177,7 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
       .then((json) => {
         if (!cancelled && json) {
           setEntries(json.entries ?? []);
+          setTotals(json.totals ?? null);
           setTotalEntries(json.total ?? (json.entries ?? []).length);
           setTotalPages(json.totalPages ?? 1);
           if (Array.isArray(json.expenseCategories) && json.expenseCategories.length > 0) {
@@ -307,18 +315,7 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
     loadEntries();
   };
 
-  const totalMinor = entries.reduce((s, e) => s + (e.amountMinor || 0), 0);
-  const orderDerivedTotal = entries
-    .filter((e) => e.entryType === "sales_income")
-    .reduce((s, e) => s + (e.amountMinor || 0), 0);
-  const manualTotal = totalMinor - orderDerivedTotal;
-  const personalPageTotal = entries
-    .filter((e) => e.fundingSource === "personal_fund")
-    .reduce((s, e) => s + (e.amountMinor || 0), 0);
-  const businessPageTotal = entries
-    .filter((e) => (e.fundingSource ?? "business_fund") === "business_fund")
-    .reduce((s, e) => s + (e.amountMinor || 0), 0);
-
+  const totalMinor = mode === "income" ? totals?.incomeMinor : totals?.expensesMinor;
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -398,12 +395,12 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
         <div className="rounded-2xl border border-line bg-surface p-4">
           <p className="text-xs text-ink-muted">
             {mode === "income"
-              ? "Recognized Income (Page)"
+              ? "Recognized Income (Filtered)"
               : expenseTab === "operating_expense"
                 ? "Operating Expenses (Filtered)"
                 : "Inventory Purchases (Filtered)"}
           </p>
-          <p className="mt-1.5 text-2xl font-semibold text-forest">{formatMoney(totalMinor)}</p>
+          <p className="mt-1.5 text-2xl font-semibold text-forest">{totalMinor == null ? "—" : formatMoney(totalMinor)}</p>
           <p className="text-[11px] text-ink-muted">{totalEntries} matching record(s)</p>
         </div>
 
@@ -412,14 +409,14 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
             <div className="rounded-2xl border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">Auto-Derived Order Sales</p>
               <p className="mt-1.5 text-2xl font-semibold text-charcoal">
-                {formatMoney(orderDerivedTotal)}
+                {totals ? formatMoney(totals.salesMinor) : "—"}
               </p>
               <p className="text-[11px] text-ink-muted">Synced from delivered orders</p>
             </div>
             <div className="rounded-2xl border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">Manual Non-Sales Income</p>
               <p className="mt-1.5 text-2xl font-semibold text-charcoal">
-                {formatMoney(manualTotal)}
+                {totals ? formatMoney(totals.otherIncomeMinor) : "—"}
               </p>
               <p className="text-[11px] text-ink-muted">Offline, B2B, or other revenue</p>
             </div>
@@ -429,14 +426,14 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
             <div className="rounded-2xl border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">Personally Funded (Shareholders)</p>
               <p className="mt-1.5 text-2xl font-semibold text-bottle">
-                {formatMoney(personalPageTotal)}
+                {totals ? formatMoney(totals.personalMinor) : "—"}
               </p>
               <p className="text-[11px] text-ink-muted">Paid out-of-pocket (not sales revenue)</p>
             </div>
             <div className="rounded-2xl border border-line bg-surface p-4">
               <p className="text-xs text-ink-muted">Paid from Business Fund</p>
               <p className="mt-1.5 text-2xl font-semibold text-charcoal">
-                {formatMoney(businessPageTotal)}
+                {totals ? formatMoney(totals.expensesMinor - totals.personalMinor) : "—"}
               </p>
               <p className="text-[11px] text-ink-muted flex items-center gap-1">
                 <ShieldCheck className="size-3 text-bottle" /> Recorded once · no double-counting
@@ -558,7 +555,7 @@ export function AdminFinanceLedger({ mode }: { mode: "income" | "expenses" }) {
                 return (
                   <tr key={entry.id} className="hover:bg-ivory/40">
                     <td className="px-4 py-3 whitespace-nowrap text-ink-muted">
-                      {new Date(entry.transactionDate).toLocaleDateString("en-GB")}
+                      {new Date(entry.transactionDate).toLocaleDateString("en-GB", { timeZone: "Asia/Dhaka" })}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">

@@ -66,12 +66,14 @@ interface MovementRow {
   createdAt: string;
 }
 
-export function AdminInventoryManager() {
+type InventoryFilter = "all" | "low" | "out" | "ok" | "missing-cost";
+
+export function AdminInventoryManager({ initialHealth = "all" }: { initialHealth?: InventoryFilter }) {
   const [data, setData] = useState<InventoryPayload | null>(null);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [healthFilter, setHealthFilter] = useState<"all" | "low" | "out" | "ok">("all");
+  const [healthFilter, setHealthFilter] = useState<InventoryFilter>(initialHealth);
   const [tab, setTab] = useState<"stock" | "movements">("stock");
 
   // Adjustment modal
@@ -167,7 +169,9 @@ export function AdminInventoryManager() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data?.items ?? []).filter((row) => {
-      if (healthFilter !== "all" && row.health !== healthFilter) return false;
+      if (healthFilter === "missing-cost") {
+        if (row.unitCostMinor > 0) return false;
+      } else if (healthFilter !== "all" && row.health !== healthFilter) return false;
       if (!q) return true;
       return (
         row.productName.toLowerCase().includes(q) ||
@@ -286,13 +290,14 @@ export function AdminInventoryManager() {
             <select
               aria-label="Filter by stock health"
               value={healthFilter}
-              onChange={(e) => setHealthFilter(e.target.value as "all" | "low" | "out" | "ok")}
+              onChange={(e) => setHealthFilter(e.target.value as InventoryFilter)}
               className="h-9 rounded-xl border border-line-strong bg-surface px-3 text-xs font-semibold"
             >
               <option value="all">All Health</option>
               <option value="low">Low Stock</option>
               <option value="out">Out of Stock</option>
               <option value="ok">Healthy</option>
+              <option value="missing-cost">Missing Purchase Cost</option>
             </select>
           </div>
         )}

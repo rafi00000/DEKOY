@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -246,9 +247,13 @@ function formatDhakaDate(iso?: string | null): string {
 export function AdminOrdersManager({
   initialOrders,
   siteSettings,
+  initialSelected,
+  scope,
 }: {
   initialOrders: AdminOrder[];
   siteSettings?: SiteSettingsDTO | null;
+  initialSelected?: AdminOrder | null;
+  scope?: { label: string; page: number; total: number; totalPages: number; query: string };
 }) {
   const [orders, setOrders] = useState<AdminOrder[]>(initialOrders);
   const [query, setQuery] = useState("");
@@ -260,17 +265,17 @@ export function AdminOrdersManager({
   const [customTo, setCustomTo] = useState("");
   const [page, setPage] = useState(1);
 
-  const [selected, setSelected] = useState<AdminOrder | null>(null);
+  const [selected, setSelected] = useState<AdminOrder | null>(initialSelected ?? null);
   const [invoiceOrder, setInvoiceOrder] = useState<AdminOrder | null>(null);
   const [activeModal, setActiveModal] = useState<
     "ship" | "paid" | "cancel" | "return" | "refund" | null
   >(null);
 
   // Inline editable drawer fields (notes & optional courier info)
-  const [editNotes, setEditNotes] = useState("");
-  const [courierProvider, setCourierProvider] = useState("");
-  const [courierTracking, setCourierTracking] = useState("");
-  const [courierUrl, setCourierUrl] = useState("");
+  const [editNotes, setEditNotes] = useState(initialSelected?.notes ?? "");
+  const [courierProvider, setCourierProvider] = useState(initialSelected?.courier?.provider ?? "");
+  const [courierTracking, setCourierTracking] = useState(initialSelected?.courier?.trackingNumber || initialSelected?.courier?.consignmentId || "");
+  const [courierUrl, setCourierUrl] = useState(initialSelected?.courier?.trackingUrl ?? "");
   const [savingAction, setSavingAction] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
 
@@ -479,11 +484,12 @@ export function AdminOrdersManager({
         <div>
           <p className="eyebrow eyebrow-tick mb-1">Orders</p>
           <h1 className="section-heading text-3xl sm:text-4xl">
-            Orders ({filtered.length})
+            Orders ({scope?.total ?? filtered.length})
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Manage, track, and update customer orders.
+            {scope?.label ?? "Manage, track, and update customer orders."}
           </p>
+          {scope && <Link href="/admin/orders" className="inline-flex min-h-11 items-center text-sm font-semibold text-bottle hover:underline">Clear dashboard filter</Link>}
         </div>
 
         <a
@@ -495,6 +501,7 @@ export function AdminOrdersManager({
         </a>
       </div>
 
+      {!scope && <>
       {/* Compact Summary Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-8">
         {summaryCards.map((card) => {
@@ -617,6 +624,8 @@ export function AdminOrdersManager({
         )}
       </div>
 
+      </>}
+
       {/* Clean Orders Table */}
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
         {paged.length === 0 ? (
@@ -624,7 +633,7 @@ export function AdminOrdersManager({
             <Package className="mx-auto size-8 text-ink-muted/60" />
             <p className="mt-3 text-sm font-semibold text-charcoal">No orders found</p>
             <p className="mt-1 text-xs text-ink-muted">
-              Try adjusting your search or status filters.
+              {scope ? "No orders match this dashboard filter." : "Try adjusting your search or status filters."}
             </p>
           </div>
         ) : (
@@ -706,7 +715,16 @@ export function AdminOrdersManager({
           </div>
         )}
 
-        {totalPages > 1 && (
+        {scope && scope.totalPages > 1 && (
+          <nav aria-label="Order pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3 text-sm text-ink-muted">
+            <span>Page {scope.page} of {scope.totalPages}</span>
+            <div className="flex gap-3">
+              {scope.page > 1 && <Link className="inline-flex min-h-11 items-center font-semibold text-bottle" href={`/admin/orders?${scope.query}&page=${scope.page - 1}`}>Previous</Link>}
+              {scope.page < scope.totalPages && <Link className="inline-flex min-h-11 items-center font-semibold text-bottle" href={`/admin/orders?${scope.query}&page=${scope.page + 1}`}>Next</Link>}
+            </div>
+          </nav>
+        )}
+        {!scope && totalPages > 1 && (
           <div className="flex items-center justify-between border-t border-line px-4 py-3 text-xs text-ink-muted">
             <span>
               Page {page} of {totalPages} ({filtered.length} orders)

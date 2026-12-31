@@ -37,7 +37,7 @@ export default async function AdminDashboardPage() {
       <EmptyState
         icon={<Database className="size-6" />}
         title="Could not load business overview"
-        description="Restart your backend server so the new /admin/overview endpoint is active."
+        description="Check that the DEKOY backend is available and reload the page."
       />
     );
   }

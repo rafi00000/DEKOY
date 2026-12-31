@@ -102,4 +102,102 @@ describe("DEKOY Finance Engine (Asia/Dhaka & P&L Rules)", () => {
     expect(res.netProfitMarginPct).toBe(0);
     expect(res.averageOrderValueMinor).toBe(0);
   });
+
+  it("reconciles a fully refunded order including delivery without negative product sales", () => {
+    const order = {
+      status: "returned", subtotalMinor: 185000, shippingMinor: 8000,
+      totalMinor: 193000, refundMinor: 193000, paymentStatus: "refunded",
+      paymentCollectedMinor: 193000, settledMinor: 185000,
+      items: [{ quantity: 1, returnedQty: 1, restockedQty: 1, unitCostMinor: 0, lineTotalMinor: 185000 }],
+    };
+    const summary = finance.computeFinancialSummary([order], [
+      { entryType: "sales_income", amountMinor: 193000 },
+      { entryType: "operating_expense", amountMinor: 232000, fundingSource: "personal_fund" },
+      { entryType: "inventory_purchase", amountMinor: 100000, fundingSource: "business_fund" },
+    ]);
+    expect(summary).toMatchObject({
+      netSalesRevenueMinor: 0, recognizedShippingMinor: 0, netProfitMinor: -232000,
+      totalExpensesMinor: 232000, collectedCashMinor: 0, paymentDueMinor: 0, missingCostUnits: 0,
+      productRefundsMinor: 185000, orderRefundsMinor: 193000,
+    });
+    expect(finance.measureProductSales(order)).toMatchObject([{ units: 0, revenueMinor: 0, cogsMinor: 0 }]);
+  });
+
+  it("allocates discounts and partial refunds once, keeps damaged product costs and excludes cancelled sales", () => {
+    const partialReturn = {
+      status: "partially_returned", subtotalMinor: 150001, discountMinor: 20000,
+      shippingMinor: 8000, refundMinor: 33000, totalMinor: 138001,
+      paymentStatus: "partially_refunded", paymentCollectedMinor: 100000,
+      items: [
+        { quantity: 2, returnedQty: 1, restockedQty: 0, lineTotalMinor: 90001, unitCostMinor: 17000 },
+        { quantity: 1, lineTotalMinor: 60000, unitCostMinor: 0 },
+      ],
+    };
+    const summary = finance.computeFinancialSummary([
+      partialReturn,
+      { status: "cancelled", subtotalMinor: 500000, shippingMinor: 8000, refundMinor: 508000, paymentCollectedMinor: 508000 },
+    ], []);
+    expect(summary).toMatchObject({
+      orderSalesMinor: 105001, totalExpensesMinor: 34000, netProfitMinor: 71001,
+      netSalesRevenueMinor: 97001, collectedCashMinor: 67000, paymentDueMinor: 38001, missingCostUnits: 1,
+    });
+    const [returned, retained] = finance.measureProductSales(partialReturn);
+    expect(returned).toMatchObject({ units: 1, revenueMinor: 45001, cogsMinor: 34000 });
+    expect(retained).toMatchObject({ units: 1, revenueMinor: 52000, missingCostUnits: 1 });
+  });
+
+  it("nets refunds once and does not add two overlapping COD receipt records", () => {
+    expect(finance.measureOrderPayment({
+      status: "delivered", totalMinor: 193000, paymentStatus: "paid", refundMinor: 30000,
+    })).toEqual({ receivedMinor: 163000, dueMinor: 0 });
+    expect(finance.measureOrderPayment({
+      status: "delivered", totalMinor: 193000, paymentStatus: "unpaid",
+      settledMinor: 185000, courierDeductionsMinor: 8000,
+    })).toEqual({ receivedMinor: 185000, dueMinor: 0 });
+    expect(finance.measureOrderPayment({
+      status: "delivered", totalMinor: 193000, paymentStatus: "paid",
+      paymentCollectedMinor: 193000, settledMinor: 185000, courierDeductionsMinor: 8000,
+    })).toEqual({ receivedMinor: 193000, dueMinor: 0 });
+    expect(finance.measureOrderPayment({
+      status: "pending", totalMinor: 193000, paymentStatus: "unpaid",
+    })).toEqual({ receivedMinor: 0, dueMinor: 0 });
+  });
+
+  it("uses Dhaka report buckets and reconciles exact minor units across all presets", () => {
+    const now = new Date("2026-12-30T18:15:00.000Z"); // Dec 31 just after midnight in Dhaka
+    const orders = [
+      {
+        createdAt: now, status: "partially_returned", subtotalMinor: 10010,
+        discountMinor: 701, refundMinor: 1500, shippingMinor: 300, totalMinor: 9609,
+        items: [{ quantity: 2, returnedQty: 1, restockedQty: 1, unitCostMinor: 1803 }],
+      },
+      { createdAt: new Date("2026-12-31T00:00:00.000Z"), status: "pending" },
+    ];
+    const entries = [
+      { transactionDate: new Date("2026-12-31T02:00:00.000Z"), entryType: "other_income", amountMinor: 210 },
+      { transactionDate: new Date("2026-12-31T03:00:00.000Z"), entryType: "operating_expense", amountMinor: 9930 },
+    ];
+    const summary = finance.computeFinancialSummary(orders, entries);
+    for (const [preset, granularity, buckets] of [
+      ["today", "hour", 24], ["15d", "day", 15], ["30d", "day", 30], ["90d", "week", 13], ["custom", "month", 15],
+    ] as const) {
+      const range = finance.resolveDateRange({ preset, now, from: "2025-10-04", to: "2026-12-31" });
+      const trend = finance.buildFinancialTrend(orders, entries, range);
+      expect(trend.granularity).toBe(granularity);
+      expect(trend.points).toHaveLength(buckets);
+      for (const [key, total] of [
+        ["salesMinor", summary.orderSalesMinor], ["expensesMinor", summary.totalExpensesMinor],
+        ["netProfitMinor", summary.netProfitMinor], ["revenueMinor", summary.totalRecognizedRevenueMinor],
+      ] as const) {
+        expect(trend.points.reduce((sum: number, point: Record<string, number>) => sum + point[key], 0)).toBe(total);
+      }
+      expect(trend.points.some((point: { hasActivity: boolean }) => !point.hasActivity)).toBe(true);
+    }
+    const today = finance.resolveDateRange({ preset: "today", now });
+    expect(today.fromKey).toBe("2026-12-31");
+    expect(finance.buildFinancialTrend(orders, entries, today).points[0].salesMinor).toBe(8109);
+    expect(finance.validDateKey("2026-02-29")).toBe(false);
+    expect(finance.validDateKey("2024-02-29")).toBe(true);
+    expect(finance.buildFinancialTrend([], [], today).points.every((point: { hasActivity: boolean }) => !point.hasActivity)).toBe(true);
+  });
 });

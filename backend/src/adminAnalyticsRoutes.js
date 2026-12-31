@@ -1,6 +1,9 @@
 const express = require("express");
 const { FinancialEntry, Order, Product, ReturnRequest } = require("./models");
-const { computeFinancialSummary, resolveDateRange, toDhakaDateKey } = require("./financeEngine");
+const {
+  buildFinancialTrend, computeFinancialSummary, financialPeriodFilters, measureOrderSale,
+  measureProductSales, RECOGNIZED_STATUSES, resolveDateRange, toDhakaDateKey,
+} = require("./financeEngine");
 
 const router = express.Router();
 const route = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -27,19 +30,18 @@ router.get(
       to: to ? String(to) : undefined,
     });
 
-    // Server-side MongoDB Aggregations
+    const filters = financialPeriodFilters(range);
     const [statusAgg, expenseAgg, returnReasonAgg, ordersInRange, entriesInRange] =
       await Promise.all([
         Order.aggregate([
-          { $match: { createdAt: { $gte: range.startUtc, $lte: range.endUtc } } },
+          { $match: filters.orders },
           { $group: { _id: "$status", count: { $sum: 1 } } },
         ]),
         FinancialEntry.aggregate([
           {
             $match: {
-              isDeleted: { $ne: true },
+              ...filters.entries,
               entryType: "operating_expense",
-              transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
             },
           },
           { $group: { _id: "$category", amountMinor: { $sum: "$amountMinor" } } },
@@ -51,96 +53,42 @@ router.get(
           { $sort: { count: -1 } },
           { $limit: 8 },
         ]),
-        Order.find({ createdAt: { $gte: range.startUtc, $lte: range.endUtc } }).lean(),
-        FinancialEntry.find({
-          isDeleted: { $ne: true },
-          transactionDate: { $gte: range.startUtc, $lte: range.endUtc },
-        }).lean(),
+        Order.find(filters.orders).lean(),
+        FinancialEntry.find(filters.entries).lean(),
       ]);
 
     const lifecycleSummary = computeFinancialSummary(ordersInRange, entriesInRange);
 
-    const dayMap = new Map();
-    const ensure = (dk) => {
-      if (!dayMap.has(dk)) {
-        dayMap.set(dk, {
-          date: dk,
-          revenueMinor: 0,
-          cogsMinor: 0,
-          incomeMinor: 0,
-          expensesMinor: 0,
-          orders: 0,
-          delivered: 0,
-          returned: 0,
-        });
-      }
-      return dayMap.get(dk);
-    };
-
     const prodMap = new Map();
     const catMap = new Map();
+    const accumulate = (map, key, label, line) => {
+      const row = map.get(key) || { ...label, units: 0, revenueMinor: 0, profitMinor: 0, missingCostUnits: 0 };
+      row.units += line.units;
+      row.revenueMinor += line.revenueMinor;
+      row.profitMinor += line.revenueMinor - line.cogsMinor;
+      row.missingCostUnits += line.missingCostUnits;
+      map.set(key, row);
+    };
 
-    for (const o of ordersInRange) {
-      const dk = toDhakaDateKey(new Date(o.createdAt));
-      const d = ensure(dk);
-      d.orders += 1;
-      if (o.status === "delivered") d.delivered += 1;
-      if (o.status === "returned" || o.status === "partially_returned") d.returned += 1;
-      if (
-        o.status === "delivered" ||
-        o.status === "returned" ||
-        o.status === "partially_returned"
-      ) {
-        const netRev = (o.subtotalMinor || 0) - (o.discountMinor || 0) - (o.refundMinor || 0) + (o.shippingMinor || 0);
-        d.revenueMinor += netRev;
-        d.incomeMinor += netRev;
-
-        for (const item of o.items || []) {
-          const qty = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
-          const costedQty = Math.max(0, (item.quantity || 0) - (item.restockedQty || 0));
-          const lineRev = Math.max(0, (item.lineTotalMinor || 0) - (item.allocatedDiscountMinor || 0));
-          const lineCogs = (item.unitCostMinor || 0) * costedQty;
-          d.cogsMinor += lineCogs;
-
-          const pKey = item.productSlug || item.productName;
-          const pRow = prodMap.get(pKey) || { name: item.productName, units: 0, revenueMinor: 0, profitMinor: 0 };
-          pRow.units += qty;
-          pRow.revenueMinor += lineRev;
-          pRow.profitMinor += lineRev - lineCogs;
-          prodMap.set(pKey, pRow);
-
-          const cKey = item.categorySlug || "uncategorized";
-          const cRow = catMap.get(cKey) || { category: cKey, units: 0, revenueMinor: 0, profitMinor: 0 };
-          cRow.units += qty;
-          cRow.revenueMinor += lineRev;
-          cRow.profitMinor += lineRev - lineCogs;
-          catMap.set(cKey, cRow);
-        }
+    for (const order of ordersInRange) {
+      for (const line of measureProductSales(order)) {
+        const { item } = line;
+        const category = item.categorySlug || "uncategorized";
+        accumulate(prodMap, item.productId || item.productSlug || item.productName, { name: item.productName }, line);
+        accumulate(catMap, category, { category }, line);
       }
     }
 
-    for (const e of entriesInRange) {
-      const dk = toDhakaDateKey(new Date(e.transactionDate));
-      const d = ensure(dk);
-      if (e.entryType === "other_income") {
-        d.incomeMinor += e.amountMinor || 0;
-        d.revenueMinor += e.amountMinor || 0;
-      } else if (e.entryType === "operating_expense") {
-        d.expensesMinor += e.amountMinor || 0;
-      }
-    }
-
-    const dailySeries = Array.from(dayMap.values())
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map((d) => ({
-        date: d.date,
-        revenue: Math.round(d.revenueMinor / 100),
-        netProfit: Math.round((d.revenueMinor - d.cogsMinor - d.expensesMinor) / 100),
-        income: Math.round(d.incomeMinor / 100),
-        expenses: Math.round(d.expensesMinor / 100),
-        orders: d.orders,
-        delivered: d.delivered,
-        returned: d.returned,
+    const dailySeries = buildFinancialTrend(ordersInRange, entriesInRange, range, { daily: true })
+      .points.map((day) => ({
+        date: day.date,
+        revenue: day.revenueMinor / 100,
+        netProfit: day.missingCostUnits ? null : day.netProfitMinor / 100,
+        income: day.revenueMinor / 100,
+        expenses: day.operatingExpensesMinor / 100,
+        orders: day.orders,
+        delivered: day.delivered,
+        returned: day.returned,
       }));
 
     const productList = Array.from(prodMap.values());
@@ -153,7 +101,7 @@ router.get(
       returnReasons: returnReasonAgg.map((r) => ({ reason: r._id || "Other", count: r.count })),
       expenseBreakdown: expenseAgg.map((r) => ({
         category: r._id,
-        amount: Math.round(r.amountMinor / 100),
+        amount: r.amountMinor / 100,
         amountMinor: r.amountMinor,
       })),
       orderStatusDistribution: statusAgg.map((r) => ({
@@ -161,17 +109,19 @@ router.get(
         count: r.count,
       })),
       bestSellingProducts: [...productList]
-        .sort((a, b) => b.units - a.units)
+        .filter((row) => row.units > 0)
+        .sort((a, b) => b.units - a.units || b.revenueMinor - a.revenueMinor)
         .slice(0, 8),
       mostProfitableProducts: [...productList]
+        .filter((row) => !row.missingCostUnits)
         .sort((a, b) => b.profitMinor - a.profitMinor)
         .slice(0, 8),
       categoryPerformance: Array.from(catMap.values())
         .map((c) => ({
           category: c.category,
           units: c.units,
-          revenue: Math.round(c.revenueMinor / 100),
-          profit: Math.round(c.profitMinor / 100),
+          revenue: c.revenueMinor / 100,
+          profit: c.missingCostUnits ? null : c.profitMinor / 100,
         }))
         .sort((a, b) => b.revenue - a.revenue),
     });
@@ -194,7 +144,7 @@ router.get(
     if (report === "orders" || report === "sales" || report === "profit") {
       const filter = {
         createdAt: { $gte: range.startUtc, $lte: range.endUtc },
-        ...(report !== "orders" ? { status: { $in: ["delivered", "returned"] } } : {}),
+        ...(report !== "orders" ? { status: { $in: RECOGNIZED_STATUSES } } : {}),
       };
       const orders = await Order.find(filter).sort({ createdAt: -1 }).lean();
       csv = toCsv(
@@ -215,11 +165,7 @@ router.get(
           "Total (BDT)",
         ],
         orders.map((o) => {
-          const cogs = (o.items || []).reduce(
-            (s, i) => s + (i.unitCostMinor || 0) * Math.max(0, (i.quantity || 0) - (i.restockedQty || 0)),
-            0
-          );
-          const netSales = (o.subtotalMinor || 0) - (o.discountMinor || 0) - (o.refundMinor || 0);
+          const sale = measureOrderSale(o);
           return [
             o.orderNumber,
             toDhakaDateKey(new Date(o.createdAt)),
@@ -232,8 +178,8 @@ router.get(
             ((o.discountMinor || 0) / 100).toFixed(2),
             ((o.refundMinor || 0) / 100).toFixed(2),
             ((o.shippingMinor || 0) / 100).toFixed(2),
-            (cogs / 100).toFixed(2),
-            ((netSales - cogs) / 100).toFixed(2),
+            sale && !sale.missingCostUnits ? (sale.cogsMinor / 100).toFixed(2) : "",
+            sale && !sale.missingCostUnits ? ((sale.netSalesRevenueMinor - sale.cogsMinor) / 100).toFixed(2) : "",
             ((o.totalMinor || 0) / 100).toFixed(2),
           ];
         })

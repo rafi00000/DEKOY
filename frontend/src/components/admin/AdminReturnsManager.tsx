@@ -75,12 +75,12 @@ const NEXT_RETURN_ACTIONS: Record<string, Array<{ status: string; label: string 
   rejected: [],
 };
 
-export function AdminReturnsManager() {
+export function AdminReturnsManager({ initialStatus = "" }: { initialStatus?: string }) {
   const [returns, setReturns] = useState<ReturnRequestRow[]>([]);
   const [deliveredOrders, setDeliveredOrders] = useState<DeliveredOrderOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [reloadTick, setReloadTick] = useState(0);
 
   // Create modal
@@ -279,6 +279,7 @@ export function AdminReturnsManager() {
           className="h-9 rounded-xl border border-line-strong bg-surface px-3 text-xs font-semibold"
         >
           <option value="">All Return Statuses</option>
+          <option value="open">Open Returns</option>
           {["requested", "approved", "received", "completed", "rejected"].map(
             (s) => (
               <option key={s} value={s}>

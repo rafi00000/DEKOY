@@ -5,6 +5,10 @@ const { AuditLog, FinancialEntry, Order, Shareholder } = require("./models");
 const {
   computeFinancialSummary,
   computeShareholderExpenseSummary,
+  financialPeriodFilters,
+  measureOrderSale,
+  measureProductSales,
+  RECOGNIZED_STATUSES,
   resolveDateRange,
   validateActiveOwnershipTotal,
 } = require("./financeEngine");
@@ -89,10 +93,8 @@ router.get(
       to: to ? String(to) : undefined,
     });
 
-    const filter = { isDeleted: { $ne: true } };
-    if (!range.isAllTime) {
-      filter.transactionDate = { $gte: range.startUtc, $lte: range.endUtc };
-    }
+    const period = financialPeriodFilters(range);
+    const filter = { ...period.entries };
     if (entryType) {
       const types = String(entryType).split(",").filter(Boolean);
       filter.entryType = types.length > 1 ? { $in: types } : types[0];
@@ -104,8 +106,9 @@ router.get(
     if (shareholderId && mongoose.Types.ObjectId.isValid(String(shareholderId))) {
       filter.paidByShareholderId = new mongoose.Types.ObjectId(String(shareholderId));
     }
-    if (String(q).trim()) {
-      const rx = new RegExp(String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    const search = String(q).trim();
+    const rx = search ? new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i") : null;
+    if (rx) {
       filter.$or = [
         { title: rx },
         { description: rx },
@@ -118,14 +121,53 @@ router.get(
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 25));
     const safePage = Math.max(1, Number(page) || 1);
 
-    const [total, list] = await Promise.all([
-      FinancialEntry.countDocuments(filter),
-      FinancialEntry.find(filter)
-        .sort({ transactionDate: -1, createdAt: -1 })
-        .skip((safePage - 1) * safeLimit)
-        .limit(safeLimit)
-        .lean(),
+    const isIncomeLedger = entryType === "sales_income,other_income";
+    const includeOrderSales = isIncomeLedger && (!category || category === "Order Sales") && !filter.fundingSource && !filter.paidByShareholderId;
+    const ledgerQuery = FinancialEntry.find(isIncomeLedger ? { ...filter, entryType: "other_income" } : filter)
+      .sort({ transactionDate: -1, createdAt: -1, _id: -1 });
+    if (!isIncomeLedger) ledgerQuery.skip((safePage - 1) * safeLimit).limit(safeLimit);
+    const [ledger, orders, entryTotals] = await Promise.all([
+      ledgerQuery.lean(),
+      includeOrderSales
+        ? Order.find({ ...period.orders, status: { $in: RECOGNIZED_STATUSES } })
+          .select("orderNumber status customer.fullName paymentMethod subtotalMinor discountMinor shippingMinor refundMinor createdAt")
+          .sort({ createdAt: -1, _id: -1 }).lean()
+        : [],
+      isIncomeLedger ? [] : FinancialEntry.aggregate([
+        { $match: filter },
+        { $group: {
+          _id: { entryType: "$entryType", fundingSource: "$fundingSource" },
+          amountMinor: { $sum: "$amountMinor" },
+          count: { $sum: 1 },
+        } },
+      ]),
     ]);
+    const visibleOrders = orders.filter((order) => !rx ||
+      rx.test(`Order ${order.orderNumber} ${order.customer?.fullName || ""} Order Sales`));
+    const salesEntries = visibleOrders.map((order) => ({
+      _id: order._id,
+      entryType: "sales_income",
+      title: `Order ${order.orderNumber}`,
+      category: "Order Sales",
+      transactionDate: order.createdAt,
+      paymentMethod: order.paymentMethod,
+      referenceNumber: order.orderNumber,
+      description: `Delivered order ${order.orderNumber}`,
+      sourceOrderId: order._id,
+      amountMinor: measureOrderSale(order).orderSalesMinor,
+    }));
+    const total = isIncomeLedger
+      ? ledger.length + salesEntries.length
+      : entryTotals.reduce((sum, row) => sum + row.count, 0);
+    const list = isIncomeLedger
+      ? [...ledger, ...salesEntries]
+        .sort((a, b) => b.transactionDate - a.transactionDate)
+        .slice((safePage - 1) * safeLimit, safePage * safeLimit)
+      : ledger;
+    const totalsRows = isIncomeLedger ? ledger : entryTotals.map((row) => ({
+      ...row._id, amountMinor: row.amountMinor,
+    }));
+    const summary = computeFinancialSummary(visibleOrders, totalsRows);
 
     res.setHeader("Cache-Control", "no-store");
     res.json({
@@ -135,6 +177,13 @@ router.get(
       page: safePage,
       limit: safeLimit,
       totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      totals: {
+        salesMinor: summary.orderSalesMinor,
+        otherIncomeMinor: summary.otherIncomeMinor,
+        incomeMinor: summary.totalRecognizedRevenueMinor,
+        expensesMinor: summary.operatingExpensesMinor + summary.inventoryPurchasesMinor,
+        personalMinor: totalsRows.reduce((sum, entry) => sum + (entry.fundingSource === "personal_fund" ? entry.amountMinor : 0), 0),
+      },
       entries: list.map((e) => ({
         ...e,
         id: e._id.toString(),
@@ -710,16 +759,11 @@ router.get(
       to: to ? String(to) : undefined,
     });
 
-    const orderDateFilter = range.isAllTime
-      ? {}
-      : { createdAt: { $gte: range.startUtc, $lte: range.endUtc } };
-    const entryDateFilter = range.isAllTime
-      ? { isDeleted: { $ne: true } }
-      : { isDeleted: { $ne: true }, transactionDate: { $gte: range.startUtc, $lte: range.endUtc } };
+    const filters = financialPeriodFilters(range);
 
     const [orders, entries] = await Promise.all([
-      Order.find(orderDateFilter).sort({ createdAt: -1 }).lean(),
-      FinancialEntry.find(entryDateFilter).lean(),
+      Order.find(filters.orders).sort({ createdAt: -1 }).lean(),
+      FinancialEntry.find(filters.entries).lean(),
     ]);
 
     const summary = computeFinancialSummary(orders, entries);
@@ -738,30 +782,22 @@ router.get(
     const byCollection = new Map();
     const byOrder = [];
 
-    const accumulate = (map, key, label, qty, revenueMinor, cogsMinor) => {
-      const row = map.get(key) || { key, label, units: 0, revenueMinor: 0, cogsMinor: 0 };
+    const accumulate = (map, key, label, qty, revenueMinor, cogsMinor, missingCostUnits) => {
+      const row = map.get(key) || { key, label, units: 0, revenueMinor: 0, cogsMinor: 0, missingCostUnits: 0 };
       row.units += qty;
       row.revenueMinor += revenueMinor;
       row.cogsMinor += cogsMinor;
+      row.missingCostUnits += missingCostUnits;
       map.set(key, row);
     };
 
     for (const o of orders) {
-      if (o.status !== "delivered" && o.status !== "returned") continue;
-      const orderNetSales = (o.subtotalMinor || 0) - (o.discountMinor || 0) - (o.refundMinor || 0);
-      let orderCogs = 0;
+      const sale = measureOrderSale(o);
+      if (!sale) continue;
+      const orderNetSales = sale.netSalesRevenueMinor;
+      const orderCogs = sale.cogsMinor;
 
-      for (const item of o.items || []) {
-        const netQty = Math.max(0, (item.quantity || 0) - (item.returnedQty || 0));
-        const costedQty = Math.max(0, (item.quantity || 0) - (item.restockedQty || 0));
-        const lineRev = Math.max(
-          0,
-          (item.lineTotalMinor || 0) -
-            (item.allocatedDiscountMinor || 0) -
-            (item.returnedQty || 0) * (item.unitPriceMinor || 0)
-        );
-        const lineCogs = (item.unitCostMinor || 0) * costedQty;
-        orderCogs += lineCogs;
+      for (const { item, units: netQty, revenueMinor: lineRev, cogsMinor: lineCogs, missingCostUnits } of measureProductSales(o, sale)) {
 
         accumulate(
           byProduct,
@@ -769,7 +805,8 @@ router.get(
           item.productName,
           netQty,
           lineRev,
-          lineCogs
+          lineCogs,
+          missingCostUnits
         );
         accumulate(
           byVariant,
@@ -777,7 +814,8 @@ router.get(
           `${item.productName} (${item.color} · ${item.size})`,
           netQty,
           lineRev,
-          lineCogs
+          lineCogs,
+          missingCostUnits
         );
         accumulate(
           byCategory,
@@ -785,11 +823,12 @@ router.get(
           item.categorySlug || "Uncategorized",
           netQty,
           lineRev,
-          lineCogs
+          lineCogs,
+          missingCostUnits
         );
 
         for (const colSlug of item.collectionSlugs || []) {
-          accumulate(byCollection, colSlug, colSlug, netQty, lineRev, lineCogs);
+          accumulate(byCollection, colSlug, colSlug, netQty, lineRev, lineCogs, missingCostUnits);
         }
       }
 
@@ -804,6 +843,7 @@ router.get(
         customerName: o.customer?.fullName || "Guest",
         netSalesMinor: orderNetSales,
         cogsMinor: orderCogs,
+        missingCostUnits: sale.missingCostUnits,
         grossProfitMinor,
         grossMarginPct,
         createdAt: o.createdAt,
@@ -818,7 +858,7 @@ router.get(
             r.revenueMinor > 0 ? Number(((grossProfitMinor / r.revenueMinor) * 100).toFixed(2)) : 0;
           return { ...r, grossProfitMinor, grossMarginPct };
         })
-        .sort((a, b) => b.grossProfitMinor - a.grossProfitMinor);
+        .sort((a, b) => Number(a.missingCostUnits > 0) - Number(b.missingCostUnits > 0) || b.grossProfitMinor - a.grossProfitMinor);
 
     res.setHeader("Cache-Control", "no-store");
     res.json({

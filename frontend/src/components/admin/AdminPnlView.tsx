@@ -16,6 +16,7 @@ interface PnlSummary {
   productRefundsMinor: number;
   netSalesRevenueMinor: number;
   cogsMinor: number;
+  missingCostUnits: number;
   grossProfitMinor: number;
   grossProfitMarginPct: number;
   recognizedShippingMinor: number;
@@ -35,6 +36,7 @@ interface ProfitRow {
   units: number;
   revenueMinor: number;
   cogsMinor: number;
+  missingCostUnits: number;
   grossProfitMinor: number;
   grossMarginPct: number;
 }
@@ -46,6 +48,7 @@ interface OrderProfitRow {
   customerName: string;
   netSalesMinor: number;
   cogsMinor: number;
+  missingCostUnits: number;
   grossProfitMinor: number;
   grossMarginPct: number;
   createdAt: string;
@@ -66,8 +69,9 @@ interface PnlPayload {
 
 type ProfitTab = "byProduct" | "byVariant" | "byCategory" | "byCollection" | "byOrder";
 
-export function AdminPnlView() {
+export function AdminPnlView({ initialRange }: { initialRange?: DateRangeValue }) {
   const [range, setRange] = useState<DateRangeValue>(() => {
+    if (initialRange) return initialRange;
     const today = new Date().toISOString().slice(0, 10);
     return { preset: "30d", from: today, to: today };
   });
@@ -151,19 +155,19 @@ export function AdminPnlView() {
         <div className="rounded-2xl border border-line bg-surface p-5">
           <p className="text-xs text-ink-muted">Gross Profit</p>
           <p className="mt-1.5 text-2xl font-semibold text-forest">
-            {formatMoney(s?.grossProfitMinor ?? 0)}
+            {s?.missingCostUnits ? "Incomplete" : formatMoney(s?.grossProfitMinor ?? 0)}
           </p>
           <p className="text-[11px] text-bottle font-semibold">
-            {s?.grossProfitMarginPct ?? 0}% Gross Margin
+            {s?.missingCostUnits ? "Missing historical product costs" : `${s?.grossProfitMarginPct ?? 0}% Gross Margin`}
           </p>
         </div>
         <div className="rounded-2xl border border-bottle/30 bg-forest p-5 text-ivory">
           <p className="text-xs text-sage">Net Profit</p>
           <p className="mt-1.5 text-2xl font-semibold text-white">
-            {formatMoney(s?.netProfitMinor ?? 0)}
+            {s?.missingCostUnits ? "Incomplete" : formatMoney(s?.netProfitMinor ?? 0)}
           </p>
           <p className="text-[11px] text-sage font-semibold">
-            {s?.netProfitMarginPct ?? 0}% Net Margin
+            {s?.missingCostUnits ? `Known costs only · ${formatMoney(s.netProfitMinor)}` : `${s?.netProfitMarginPct ?? 0}% Net Margin`}
           </p>
         </div>
         <div className="rounded-2xl border border-line bg-surface p-5">
@@ -210,8 +214,8 @@ export function AdminPnlView() {
               <span>-{formatMoney(s?.cogsMinor ?? 0)}</span>
             </div>
             <div className="flex justify-between border-t border-line pt-2 font-semibold text-forest">
-              <span>Gross Profit ({s?.grossProfitMarginPct ?? 0}%)</span>
-              <span>{formatMoney(s?.grossProfitMinor ?? 0)}</span>
+              <span>Gross Profit{s?.missingCostUnits ? "" : ` (${s?.grossProfitMarginPct ?? 0}%)`}</span>
+              <span>{s?.missingCostUnits ? "Incomplete" : formatMoney(s?.grossProfitMinor ?? 0)}</span>
             </div>
             <div className="flex justify-between text-ink-muted pt-1">
               <span>Add: Recognized Shipping Income</span>
@@ -226,8 +230,8 @@ export function AdminPnlView() {
               <span>-{formatMoney(s?.operatingExpensesMinor ?? 0)}</span>
             </div>
             <div className="flex justify-between border-t-2 border-forest/25 pt-3 text-base font-bold text-forest">
-              <span>Net Profit ({s?.netProfitMarginPct ?? 0}%)</span>
-              <span>{formatMoney(s?.netProfitMinor ?? 0)}</span>
+              <span>Net Profit{s?.missingCostUnits ? "" : ` (${s?.netProfitMarginPct ?? 0}%)`}</span>
+              <span>{s?.missingCostUnits ? "Incomplete" : formatMoney(s?.netProfitMinor ?? 0)}</span>
             </div>
           </div>
         </section>
@@ -372,10 +376,10 @@ export function AdminPnlView() {
                         {formatMoney(o.cogsMinor)}
                       </td>
                       <td className="py-2.5 text-right font-semibold text-forest">
-                        {formatMoney(o.grossProfitMinor)}
+                        {o.missingCostUnits ? "Incomplete" : formatMoney(o.grossProfitMinor)}
                       </td>
                       <td className="py-2.5 text-right font-semibold text-bottle">
-                        {o.grossMarginPct}%
+                        {o.missingCostUnits ? "—" : `${o.grossMarginPct}%`}
                       </td>
                     </tr>
                   ))
@@ -411,10 +415,10 @@ export function AdminPnlView() {
                         {formatMoney(row.cogsMinor)}
                       </td>
                       <td className="py-2.5 text-right font-semibold text-forest">
-                        {formatMoney(row.grossProfitMinor)}
+                        {row.missingCostUnits ? "Incomplete" : formatMoney(row.grossProfitMinor)}
                       </td>
                       <td className="py-2.5 text-right font-semibold text-bottle">
-                        {row.grossMarginPct}%
+                        {row.missingCostUnits ? "—" : `${row.grossMarginPct}%`}
                       </td>
                     </tr>
                   ))

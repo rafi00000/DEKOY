@@ -8,6 +8,7 @@ const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const cloudinary = require("cloudinary").v2;
 const { z } = require("zod");
+const { readStoreSettings, activeDeliveryZones, activePaymentMethods } = require("./src/storeSettings");
 const { connectToDb, isDbConfigured } = require("./src/db");
 const adminStoreRoutes = require("./src/adminStoreRoutes");
 const adminOverviewRoutes = require("./src/adminOverviewRoutes");
@@ -39,6 +40,7 @@ const {
   Order,
   Product,
   SiteSettings,
+  Review,
 } = require("./src/models");
 const {
   phoneMatchesOrder,
@@ -126,19 +128,32 @@ function getSecret() {
   return process.env.ACCESS_TOKEN_SECRET || "";
 }
 
-function verifyAdmin(req, res, next) {
+async function verifyAdmin(req, res, next) {
   const secret = getSecret();
   if (!secret) return res.status(503).json({ message: "ACCESS_TOKEN_SECRET not configured" });
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
   if (!token) return res.status(401).json({ message: "Unauthorized" });
+  let payload;
   try {
-    const payload = jwt.verify(token, secret);
-    if (payload.role !== "admin") return res.status(403).json({ message: "Forbidden" });
-    req.admin = payload;
-    next();
+    payload = jwt.verify(token, secret);
   } catch {
     return res.status(401).json({ message: "Invalid or expired token" });
+  }
+  if (payload.role !== "admin") return res.status(403).json({ message: "Forbidden" });
+  if (!mongoose.Types.ObjectId.isValid(payload.sub)) {
+    return res.status(401).json({ message: "Invalid or expired token" });
+  }
+  try {
+    await connectToDb();
+    const admin = await Admin.findById(payload.sub).select("isActive sessionVersion").lean();
+    if (!admin?.isActive || (payload.sessionVersion ?? 0) !== (admin.sessionVersion ?? 0)) {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
+    req.admin = payload;
+    next();
+  } catch (error) {
+    return next(error);
   }
 }
 
@@ -255,22 +270,13 @@ app.get(
       HeroSettings.findOne({ key: "default" }).lean(),
     ]);
 
-    const settings = rawSettings || {
-      layout: "split",
-      isEnabled: true,
-      autoplayEnabled: true,
-      autoplayIntervalMs: 8000,
-      fallbackHeading: "Tailored for\nQuiet Presence.",
-      fallbackSubtitle:
-        "Contemporary hoodies, shirts, and polos crafted in breathable fabrics for everyday ease.",
-      fallbackCtaLabel: "Shop Collection",
-      fallbackCtaUrl: "/shop",
-    };
+    const defaults = new HeroSettings().toObject();
+    const settings = rawSettings ? { ...defaults, ...rawSettings } : defaults;
 
     res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=60");
     res.json({
       slides: settings.isEnabled ? rawSlides.map(toSlideDto) : [],
-      settings: { layout: "split", ...settings },
+      settings: { layout: settings.layout || "split", ...settings },
     });
   })
 );
@@ -369,39 +375,27 @@ app.get(
   })
 );
 
-const DEFAULT_DELIVERY_ZONES = [
-  { name: "Inside Dhaka", feeMinor: 8000, estimatedDays: "1-2 days", isActive: true },
-  { name: "Outside Dhaka", feeMinor: 15000, estimatedDays: "3-5 days", isActive: true },
-];
-
-function getEffectiveDeliveryZones(siteSettings) {
-  const configured = Array.isArray(siteSettings?.deliveryZones)
-    ? siteSettings.deliveryZones.filter((z) => z && z.name && z.isActive !== false)
-    : [];
-  return configured.length > 0 ? configured : DEFAULT_DELIVERY_ZONES;
-}
-
 app.get(
   "/settings",
   requireDb,
   route(async (_req, res) => {
-    const doc = await SiteSettings.findOne({ key: "default" }).lean();
-    const base = doc || {
-      announcementEnabled: true,
-      announcementText: "Cash on Delivery across Bangladesh — New Menswear Drop Live",
-      announcementUrl: "/collections/new-arrivals",
-      supportPhone: "01799-093453",
-      supportEmail: "dekoybd@gmail.com",
-      facebookUrl: "https://www.facebook.com/DekoyBD",
-      supportEnabled: true,
-    };
+    const settings = await readStoreSettings();
     res.json({
-      ...base,
-      deliveryZones: getEffectiveDeliveryZones(base),
-      freeDeliveryThresholdMinor: Number(base.freeDeliveryThresholdMinor || 0),
+      ...settings,
+      deliveryZones: activeDeliveryZones(settings),
+      paymentMethods: activePaymentMethods(settings),
     });
   })
 );
+
+app.get("/products/:id/reviews", requireDb, route(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: "Invalid product." });
+  const product = await Product.exists({ _id: req.params.id, status: "active", deletedAt: null });
+  if (!product) return res.status(404).json({ message: "Product not found." });
+  const reviews = await Review.find({ productId: product._id, status: "published" })
+    .select("rating body createdAt -_id").sort({ createdAt: -1, _id: -1 }).limit(25).lean();
+  res.json({ reviews });
+}));
 
 // ---------- Public Coupon Validation ----------
 app.post(
@@ -482,6 +476,24 @@ app.post(
     const data = parsed.data;
     const existing = await Order.findOne({ idempotencyKey: data.idempotencyKey }).lean();
     if (existing) return res.status(201).json(sanitizeOrderForCustomer(existing));
+
+    const siteSettings = await readStoreSettings();
+    const zones = activeDeliveryZones(siteSettings);
+    if (!zones.length || !activePaymentMethods(siteSettings).some(method => method.code === data.paymentMethod)) {
+      return res.status(503).json({ message: "Checkout is currently unavailable." });
+    }
+    const requestedZone = data.deliveryZoneName?.trim().toLowerCase();
+    const district = (data.district || data.city).trim().toLowerCase();
+    const isDhaka = district === "dhaka" || district === "ঢাকা";
+    const matchedZone = requestedZone
+      ? zones.find(zone => zone.name.toLowerCase() === requestedZone)
+      : zones.find(zone => zone.name.toLowerCase() === (isDhaka ? "inside dhaka" : "outside dhaka"))
+        ?? (zones.length === 1 ? zones[0] : undefined);
+    if (!matchedZone) return res.status(400).json({ message: "Choose an available delivery zone." });
+    if ((matchedZone.name.toLowerCase() === "inside dhaka" && !isDhaka) ||
+        (matchedZone.name.toLowerCase() === "outside dhaka" && isDhaka)) {
+      return res.status(400).json({ message: "Choose the delivery zone that matches your district." });
+    }
 
     const reserved = [];
     const snapshots = [];
@@ -577,26 +589,9 @@ app.post(
         }
       }
 
-      // Server-side configurable delivery charge lookup from SiteSettings (with canonical fallback for legacy docs)
-      const siteSettings = await SiteSettings.findOne({ key: "default" }).lean();
-      const activeZones = getEffectiveDeliveryZones(siteSettings);
-      const matchedZone =
-        activeZones.find(
-          (z) =>
-            data.deliveryZoneName &&
-            z.name.toLowerCase() === data.deliveryZoneName.toLowerCase()
-        ) ||
-        activeZones.find((z) =>
-          (data.district || data.city).toLowerCase().includes("dhaka")
-            ? z.name.toLowerCase().includes("inside dhaka")
-            : z.name.toLowerCase().includes("outside dhaka")
-        ) ||
-        activeZones[0] ||
-        null;
-
       const freeThreshold = Number(siteSettings?.freeDeliveryThresholdMinor || 0);
       const netMerchandise = Math.max(0, subtotalMinor - discountMinor);
-      let shippingMinor = matchedZone ? Number(matchedZone.feeMinor || 0) : 0;
+      let shippingMinor = matchedZone.feeMinor;
       if (freeThreshold > 0 && netMerchandise >= freeThreshold) {
         shippingMinor = 0;
       }
@@ -924,7 +919,7 @@ app.post(
     if (!secret) return res.status(503).json({ message: "ACCESS_TOKEN_SECRET missing" });
 
     const token = jwt.sign(
-      { sub: admin._id.toString(), email: admin.email, name: admin.name, role: "admin" },
+      { sub: admin._id.toString(), email: admin.email, name: admin.name, role: "admin", sessionVersion: admin.sessionVersion ?? 0 },
       secret,
       { expiresIn: "7d" }
     );

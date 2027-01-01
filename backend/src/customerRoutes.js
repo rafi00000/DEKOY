@@ -24,6 +24,7 @@ const {
   Order,
   Product,
   ReturnRequest,
+  Review,
   SiteSettings,
 } = require("./models");
 const {
@@ -1604,6 +1605,38 @@ router.post(
     });
   })
 );
+
+router.post("/reviews", requireCustomerAuth, route(async (req, res) => {
+  const parsed = z.object({
+    productId: z.string().regex(/^[a-f\d]{24}$/i),
+    rating: z.number().int().min(1).max(5),
+    body: z.string().trim().min(5).max(1000),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: "Enter a rating and review." });
+
+  const productId = parsed.data.productId.toLowerCase();
+  const customerId = req.customer._id;
+  const [product, order] = await Promise.all([
+    Product.exists({ _id: productId, status: "active", deletedAt: null }),
+    Order.exists({
+      customerId,
+      status: { $in: ["delivered", "partially_returned"] },
+      items: { $elemMatch: {
+        productId,
+        $or: [{ returnedQty: { $exists: false } }, { returnedQty: 0 }],
+      } },
+    }),
+  ]);
+  if (!product || !order) return res.status(403).json({ message: "Only customers who received this product can review it." });
+  const id = `${customerId}:${productId}`;
+  try {
+    await Review.create({ ...parsed.data, productId, _id: id, customerId });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ message: "You already submitted a review for this product." });
+    throw error;
+  }
+  return res.status(201).json({ status: "pending" });
+}));
 
 module.exports = {
   customerRouter: router,

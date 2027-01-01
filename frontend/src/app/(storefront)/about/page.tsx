@@ -1,27 +1,45 @@
 import type { Metadata } from "next";
+import { getSiteSettings } from "@/services/catalogService";
+import { ManagedPage } from "@/components/storefront/ManagedPage";
 import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = {
-  title: "About DEKOY",
-  description:
-    "Learn about DEKOY — a Dhaka-born contemporary fashion label crafting calm, everyday menswear, womenswear, and essentials.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettings();
+  const content = settings.storefrontContent?.pages?.about;
+  const brand = settings.storeName?.trim() || "DEKOY";
+  return content
+    ? { title: content.title, description: content.description || undefined }
+    : {
+        title: `About ${brand}`,
+        description: settings.storefrontContent?.siteDescription || undefined,
+      };
+}
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  const settings = await getSiteSettings();
+  const content = settings.storefrontContent?.pages?.about;
+  if (content) return <ManagedPage content={content} />;
+
+  const brand = settings.storeName?.trim() || "DEKOY";
+  const tagline = settings.storefrontContent?.tagline?.trim();
+  const location =
+    settings.storefrontContent?.location?.trim() ||
+    settings.invoiceConfig?.address?.trim();
+
   return (
     <div className="page-container py-12 md:py-16">
       <div className="mx-auto max-w-3xl space-y-6">
         <p className="eyebrow eyebrow-tick">Our Story</p>
         <h1 className="section-heading text-4xl sm:text-5xl">
-          Calm essentials, tailored for everyday presence.
+          {tagline || `About ${brand}`}
         </h1>
-        <p className="text-base leading-relaxed text-ink-muted">
-          Based in Dhaka, Bangladesh, DEKOY was created with a quiet conviction: everyday clothing should feel effortless, breathable, and grounded. Rather than chasing loud seasonal noise, we focus on tactile fabrics, balanced proportions, and our signature Bottle Green and Warm Ivory palette.
+        {location && (
+          <p className="text-base leading-relaxed text-ink-muted">{location}</p>
+        )}
+        <p className="text-sm text-ink-muted">
+          Our brand story is being updated. Explore our catalog or reach out to our team directly.
         </p>
-        <p className="text-base leading-relaxed text-ink-muted">
-          We are starting with core menswear staples — heavyweight 420 GSM hoodies, linen-cotton shirts, and structured piqué polos — and thoughtfully expanding into womenswear and versatile everyday layers for everyone.
-        </p>
-        <div className="pt-4 flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3 pt-4">
           <Button href="/shop" variant="brand" size="pill">
             Explore the Collection
           </Button>

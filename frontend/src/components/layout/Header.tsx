@@ -30,13 +30,12 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Logo } from "@/components/layout/Logo";
-import { SITE_CONFIG } from "@/config/site";
 import { selectCartCount, useCartStore } from "@/stores/useCartStore";
 import { useCustomerStore } from "@/stores/useCustomerStore";
 import { useWishlistStore } from "@/stores/useWishlistStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { cn } from "@/lib/utils";
-import type { CategoryDTO } from "@/types/storefront";
+import type { CategoryDTO, StorefrontLink } from "@/types/storefront";
 
 const SearchModal = dynamic(
   () => import("@/components/storefront/SearchModal").then((m) => m.SearchModal),
@@ -59,7 +58,19 @@ const badgeCls =
 const navLinkCls =
   "inline-flex h-10 items-center gap-1 rounded-full px-4 text-sm font-semibold text-charcoal transition-colors duration-[180ms] hover:bg-sage/50 data-[state=open]:bg-sage/50 data-[active]:bg-sage/60";
 
-export function Header({ categories }: { categories: CategoryDTO[] }) {
+export function Header({
+  categories,
+  navigation,
+  facebookUrl,
+  storeName = "DEKOY",
+}: {
+  categories: CategoryDTO[];
+  navigation?: StorefrontLink[];
+  facebookUrl?: string;
+  storeName?: string;
+}) {
+  const hasCustomNavigation = Array.isArray(navigation) && navigation.length > 0;
+  const navLinks = hasCustomNavigation ? navigation : NAV_LINKS;
   const pathname = usePathname();
   const router = useRouter();
   const [scrolled, setScrolled] = useState(false);
@@ -175,7 +186,7 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
 
               <div className="flex-1 overflow-y-auto pb-8">
                 <ul className="px-5 pt-3">
-                  {NAV_LINKS.map((link) => (
+                  {navLinks.map((link) => (
                     <li key={link.href}>
                       <Link
                         href={link.href}
@@ -303,17 +314,19 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
                       Help & FAQ
                     </Link>
                   </li>
-                  <li>
-                    <a
-                      href={SITE_CONFIG.facebookUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
-                    >
-                      <MessageCircle className="size-4.5" strokeWidth={1.75} />
-                      Message us on Facebook
-                    </a>
-                  </li>
+                  {facebookUrl && (
+                    <li>
+                      <a
+                        href={facebookUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-3.5 rounded-xl px-2 py-3 text-sm font-medium text-charcoal hover:bg-sage/40"
+                      >
+                        <MessageCircle className="size-4.5" strokeWidth={1.75} />
+                        Message us on Facebook
+                      </a>
+                    </li>
+                  )}
                 </ul>
               </div>
             </SheetContent>
@@ -353,15 +366,18 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
           className="static hidden lg:block"
         >
           <NavigationMenu.List className="flex items-center gap-0.5">
-            <NavigationMenu.Item>
-              <NavigationMenu.Link asChild active={pathname === "/shop"}>
-                <Link href="/shop" className={navLinkCls}>
-                  Shop
-                </Link>
-              </NavigationMenu.Link>
-            </NavigationMenu.Item>
+            {!hasCustomNavigation && (
+              <NavigationMenu.Item>
+                <NavigationMenu.Link asChild active={pathname === "/shop"}>
+                  <Link href="/shop" className={navLinkCls}>
+                    Shop
+                  </Link>
+                </NavigationMenu.Link>
+              </NavigationMenu.Item>
+            )}
 
-            <NavigationMenu.Item value="collections">
+            {categories.length > 0 && (
+              <NavigationMenu.Item value="collections">
               <NavigationMenu.Trigger className={cn(navLinkCls, "group")}>
                 Categories
                 <ChevronDown
@@ -443,12 +459,13 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
                 </div>
               </NavigationMenu.Content>
             </NavigationMenu.Item>
+            )}
 
-            {NAV_LINKS.slice(1).map((link) => (
+            {(hasCustomNavigation ? navLinks : navLinks.slice(1)).map((link) => (
               <NavigationMenu.Item key={link.href}>
                 <NavigationMenu.Link
                   asChild
-                  active={pathname?.startsWith(link.href)}
+                  active={pathname === link.href || (link.href !== "/" && pathname?.startsWith(`${link.href}/`))}
                 >
                   <Link href={link.href} className={navLinkCls}>
                     {link.label}
@@ -467,12 +484,12 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
         <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            aria-label="Search DEKOY"
+            aria-label={`Search ${storeName}`}
             onClick={handleOpenSearch}
             className="me-1 hidden h-10 items-center justify-center gap-2 rounded-full bg-subtle px-4 text-sm text-ink-muted transition-colors hover:bg-sage/60 hover:text-charcoal lg:flex xl:w-48 xl:justify-start"
           >
             <Search className="size-4 shrink-0" strokeWidth={1.75} />
-            <span className="hidden truncate xl:inline">Search DEKOY</span>
+            <span className="hidden truncate xl:inline">Search {storeName}</span>
           </button>
 
           {/* Account Menu */}

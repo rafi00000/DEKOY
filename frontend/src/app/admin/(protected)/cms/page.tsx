@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import { AdminCmsManager } from "@/components/admin/AdminCmsManager";
 import { EmptyState } from "@/components/ui/EmptyState";
-import type { SiteSettingsDTO } from "@/types/storefront";
+import type { CollectionDTO, SiteSettingsDTO } from "@/types/storefront";
 
 export const dynamic = "force-dynamic";
 
@@ -20,12 +20,16 @@ export default async function AdminCmsHubPage() {
   }
 
   let settings: SiteSettingsDTO | null = null;
+  let collections: CollectionDTO[] = [];
   try {
-    const res = await fetch(`${getBackendApiUrl()}/admin/settings`, {
-      headers: { Authorization: `Bearer ${admin.backendToken}` },
-      cache: "no-store",
-    });
-    if (res.ok) settings = await res.json();
+    const base = getBackendApiUrl();
+    const headers = { Authorization: `Bearer ${admin.backendToken}` };
+    const [settingsRes, colsRes] = await Promise.all([
+      fetch(`${base}/admin/settings`, { headers, cache: "no-store" }),
+      fetch(`${base}/admin/collections`, { headers, cache: "no-store" }),
+    ]);
+    if (settingsRes.ok) settings = await settingsRes.json();
+    if (colsRes.ok) collections = await colsRes.json();
   } catch {
     settings = null;
   }
@@ -40,5 +44,5 @@ export default async function AdminCmsHubPage() {
     );
   }
 
-  return <AdminCmsManager initialSettings={settings} />;
+  return <AdminCmsManager initialSettings={settings} collections={collections} />;
 }

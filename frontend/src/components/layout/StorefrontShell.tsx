@@ -23,7 +23,12 @@ export function StorefrontShell({
         text={settings.announcementText}
         href={settings.announcementUrl}
       />
-      <Header categories={categories} />
+      <Header
+        categories={categories}
+        navigation={settings.storefrontContent?.navigation ?? undefined}
+        facebookUrl={settings.supportEnabled ? settings.facebookUrl : ""}
+        storeName={settings.storeName}
+      />
       <main className="flex-1 bg-ivory">{children}</main>
       <Footer categories={categories} settings={settings} />
       <LazyCartDrawer />

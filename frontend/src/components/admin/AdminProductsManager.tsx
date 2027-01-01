@@ -36,6 +36,7 @@ import type {
   CollectionDTO,
   ProductDTO,
   ProductVariantDTO,
+  SizeGuideDTO,
 } from "@/types/storefront";
 
 const PAGE_SIZE = 12;
@@ -64,10 +65,12 @@ export function AdminProductsManager({
   initialProducts,
   categories,
   collections = [],
+  sizeGuides = [],
 }: {
   initialProducts: ProductDTO[];
   categories: CategoryDTO[];
   collections?: CollectionDTO[];
+  sizeGuides?: SizeGuideDTO[];
 }) {
   const router = useRouter();
   const [products, setProducts] = useState<ProductDTO[]>(initialProducts);
@@ -605,10 +608,17 @@ export function AdminProductsManager({
               onChange={(e) => setSizeGuideKey(e.target.value)}
               className="flex h-11 w-full rounded-[12px] border border-line-strong bg-surface px-3 text-sm"
             >
-              <option value="tops">Tops (Shirts, Polos, Tees)</option>
-              <option value="outerwear">Outerwear & Hoodies</option>
-              <option value="bottoms">Bottoms & Trousers</option>
-              <option value="standard">Standard Unisex</option>
+              <option value="none">No Size Guide</option>
+              {sizeGuides.map((guide) => (
+                <option key={guide.key} value={guide.key}>
+                  {guide.title} ({guide.key})
+                </option>
+              ))}
+              {sizeGuideKey &&
+                sizeGuideKey !== "none" &&
+                !sizeGuides.some((g) => g.key === sizeGuideKey) && (
+                  <option value={sizeGuideKey}>{sizeGuideKey}</option>
+                )}
             </select>
           </div>
         </div>

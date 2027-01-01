@@ -17,7 +17,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { SITE_CONFIG } from "@/config/site";
 import { formatMoney } from "@/lib/money";
 import type { OrderReceiptDTO } from "@/services/commerce/types";
 
@@ -49,7 +48,17 @@ function friendlyPaymentLabel(status: string): string {
   return "Cash on Delivery (Unpaid)";
 }
 
-export function TrackOrderClient() {
+export function TrackOrderClient({
+  storeName = "DEKOY",
+  supportEnabled = true,
+  supportPhone = "",
+  facebookUrl = "",
+}: {
+  storeName?: string;
+  supportEnabled?: boolean;
+  supportPhone?: string;
+  facebookUrl?: string;
+} = {}) {
   const searchParams = useSearchParams();
   const initialToken = searchParams.get("token") ?? "";
   const initialOrderNum = searchParams.get("orderNumber") ?? "";
@@ -380,27 +389,33 @@ export function TrackOrderClient() {
             </div>
 
             {/* Support Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-ink-muted">
-              <span>Need help with this order?</span>
-              <div className="flex items-center gap-3">
-                <a
-                  href={`tel:${SITE_CONFIG.phone.replace(/[^+\d]/g, "")}`}
-                  className="inline-flex items-center gap-1 font-semibold text-charcoal hover:text-bottle"
-                >
-                  <Phone className="size-3.5 text-bottle" />
-                  {SITE_CONFIG.phone}
-                </a>
-                <a
-                  href={SITE_CONFIG.facebookUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-bottle hover:underline"
-                >
-                  <MessageCircle className="size-3.5" />
-                  Message DEKOY
-                </a>
+            {supportEnabled && (supportPhone || facebookUrl) && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-ink-muted">
+                <span>Need help with this order?</span>
+                <div className="flex items-center gap-3">
+                  {supportPhone && (
+                    <a
+                      href={`tel:${supportPhone.replace(/[^+\d]/g, "")}`}
+                      className="inline-flex items-center gap-1 font-semibold text-charcoal hover:text-bottle"
+                    >
+                      <Phone className="size-3.5 text-bottle" />
+                      {supportPhone}
+                    </a>
+                  )}
+                  {facebookUrl && (
+                    <a
+                      href={facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-bottle hover:underline"
+                    >
+                      <MessageCircle className="size-3.5" />
+                      Message {storeName}
+                    </a>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </div>

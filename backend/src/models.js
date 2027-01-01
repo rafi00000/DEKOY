@@ -590,6 +590,40 @@ const CouponSchema = new Schema(
   { timestamps: true }
 );
 
+const StorefrontLinkSchema = new Schema({ label: String, href: String }, { _id: false });
+const StorefrontPageSchema = new Schema({ title: String, body: String, description: String }, { _id: false });
+const SizeGuideSchema = new Schema(
+  {
+    key: { type: String, required: true, trim: true, lowercase: true },
+    title: { type: String, required: true, trim: true },
+    note: { type: String, default: "", trim: true },
+    columns: { type: [String], default: [] },
+    rows: { type: [[String]], default: [] },
+  },
+  { _id: false }
+);
+const StorefrontContentSchema = new Schema({
+  siteTitle: String,
+  siteDescription: String,
+  tagline: String,
+  location: String,
+  editorialCollectionSlug: String,
+  brandStoryImage: String,
+  shopEyebrow: String,
+  shopTitle: String,
+  shopDescription: String,
+  navigation: { type: [StorefrontLinkSchema], default: undefined },
+  footerLinks: { type: [StorefrontLinkSchema], default: undefined },
+  pages: {
+    about: StorefrontPageSchema,
+    contact: StorefrontPageSchema,
+    faq: StorefrontPageSchema,
+    privacy: StorefrontPageSchema,
+    terms: StorefrontPageSchema,
+    shipping: StorefrontPageSchema,
+  },
+}, { _id: false });
+
 const SiteSettingsSchema = new Schema(
   {
     key: { type: String, required: true, unique: true, default: "default" },
@@ -605,6 +639,7 @@ const SiteSettingsSchema = new Schema(
     supportEmail: { type: String, default: "dekoybd@gmail.com" },
     facebookUrl: { type: String, default: "https://www.facebook.com/DekoyBD" },
     instagramUrl: { type: String, default: "" },
+    storefrontContent: { type: StorefrontContentSchema, default: undefined },
     supportEnabled: { type: Boolean, default: true },
     lowStockThreshold: { type: Number, default: 5, min: 0 },
     freeDeliveryThresholdMinor: { type: Number, default: 0, min: 0 },
@@ -628,6 +663,24 @@ const SiteSettingsSchema = new Schema(
     },
     returnPolicy: { type: String, default: "7-day easy size exchange on unworn items with original tags." },
     cancellationPolicy: { type: String, default: "Orders may be cancelled prior to dispatch." },
+    sizeGuides: {
+      type: [SizeGuideSchema],
+      default: [
+        {
+          key: "tops",
+          title: "Tops & Outerwear (Inches)",
+          note: "Garment measurements in inches. If you are between sizes, we recommend sizing up for a relaxed drape.",
+          columns: ["Size", "Chest", "Length", "Shoulder"],
+          rows: [
+            ["S", "38", "27", "17.5"],
+            ["M", "40", "28", "18.5"],
+            ["L", "42", "29", "19.5"],
+            ["XL", "44", "30", "20.5"],
+            ["XXL", "46", "31", "21.5"],
+          ],
+        },
+      ],
+    },
     homepageSections: {
       type: [{ key: String, label: String, visible: Boolean, sortOrder: Number }],
       default: [
@@ -653,6 +706,7 @@ const AdminSchema = new Schema(
     role: { type: String, enum: ["admin"], default: "admin" },
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date, default: null },
+    sessionVersion: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
@@ -823,7 +877,19 @@ const CustomerAuthTokenSchema = new Schema(
 );
 CustomerAuthTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
+const ReviewSchema = new Schema({
+  _id: { type: String, required: true },
+  productId: { type: Schema.Types.ObjectId, required: true, ref: "Product" },
+  customerId: { type: Schema.Types.ObjectId, required: true, ref: "Customer" },
+  rating: { type: Number, min: 1, max: 5, required: true },
+  body: { type: String, required: true, trim: true, maxlength: 1000 },
+  status: { type: String, enum: ["pending", "published", "hidden"], default: "pending" },
+}, { timestamps: true });
+ReviewSchema.index({ productId: 1, status: 1, createdAt: -1 });
+ReviewSchema.index({ status: 1, createdAt: -1 });
+
 module.exports = {
+  Review: mongoose.models.Review || mongoose.model("Review", ReviewSchema),
   HeroSlide: mongoose.models.HeroSlide || mongoose.model("HeroSlide", HeroSlideSchema),
   HeroSettings: mongoose.models.HeroSettings || mongoose.model("HeroSettings", HeroSettingsSchema),
   Product: mongoose.models.Product || mongoose.model("Product", ProductSchema),

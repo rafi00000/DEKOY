@@ -23,18 +23,15 @@ import {
   type GuestCheckoutFormValues,
 } from "@/validations/checkout";
 import type { CustomerAddressDTO } from "@/types/customer";
-import type { DeliveryZoneDTO } from "@/types/storefront";
-
-const FALLBACK_ZONES: DeliveryZoneDTO[] = [
-  { name: "Inside Dhaka", feeMinor: 8000, estimatedDays: "1-2 days", isActive: true },
-  { name: "Outside Dhaka", feeMinor: 15000, estimatedDays: "3-5 days", isActive: true },
-];
+import type { DeliveryZoneDTO, PaymentMethodConfigDTO } from "@/types/storefront";
 
 export function CheckoutClient({
   deliveryZones,
+  paymentMethods,
   freeDeliveryThresholdMinor = 0,
 }: {
   deliveryZones?: DeliveryZoneDTO[];
+  paymentMethods?: PaymentMethodConfigDTO[];
   freeDeliveryThresholdMinor?: number;
 }) {
   const router = useRouter();
@@ -62,12 +59,11 @@ export function CheckoutClient({
   const subtotalMinor = selectCartSubtotalMinor(items);
 
   const activeZones = useMemo(() => {
-    const configured = (deliveryZones ?? []).filter((z) => z.isActive !== false);
-    return configured.length > 0 ? configured : FALLBACK_ZONES;
+    return (deliveryZones ?? []).filter((z) => z.isActive !== false);
   }, [deliveryZones]);
 
   const [selectedZoneName, setSelectedZoneName] = useState(
-    activeZones[0]?.name ?? "Inside Dhaka"
+    activeZones[0]?.name ?? ""
   );
   const [serverError, setServerError] = useState("");
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -92,8 +88,8 @@ export function CheckoutClient({
       district: "Dhaka",
       area: "",
       addressLine1: "",
-      city: "Dhaka",
-      deliveryZoneName: activeZones[0]?.name ?? "Inside Dhaka",
+      city: "",
+      deliveryZoneName: activeZones[0]?.name ?? "",
       deliveryNote: "",
       paymentMethod: "cod",
     },
@@ -188,6 +184,11 @@ export function CheckoutClient({
       setCouponLoading(false);
     }
   };
+
+  const payment = paymentMethods?.find(method => method.code === "cod" && method.isActive);
+  if (!activeZones.length || !payment) {
+    return <p role="status" className="page-container py-16 text-center">Checkout is currently unavailable.</p>;
+  }
 
   if (items.length === 0) {
     return (
@@ -527,10 +528,10 @@ export function CheckoutClient({
             <div className="flex items-start gap-3 rounded-[12px] border border-bottle bg-sage/35 p-4">
               <Banknote className="mt-0.5 size-5 shrink-0 text-bottle" />
               <div>
-                <p className="text-sm font-semibold text-charcoal">Cash on Delivery</p>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Pay when you receive your order.
-                </p>
+                <p className="text-sm font-semibold text-charcoal">{payment.label}</p>
+                {payment.description && (
+                  <p className="mt-0.5 text-xs text-ink-muted">{payment.description}</p>
+                )}
               </div>
             </div>
           </section>

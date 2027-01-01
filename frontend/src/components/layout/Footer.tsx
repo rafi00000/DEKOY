@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { ArrowUpRight, Mail, MessageCircle, Phone } from "lucide-react";
+import { ArrowUpRight, Globe, Mail, MessageCircle, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/layout/Logo";
-import { SITE_CONFIG } from "@/config/site";
 import type { CategoryDTO, SiteSettingsDTO } from "@/types/storefront";
 
 const colTitle = "text-sm font-semibold text-ivory";
@@ -16,10 +15,24 @@ export function Footer({
   categories: CategoryDTO[];
   settings: SiteSettingsDTO;
 }) {
+  const content = settings.storefrontContent;
+  const brandName = settings.storeName?.trim() || "DEKOY";
+  const tagline = content?.tagline?.trim();
+  const footerLinks =
+    Array.isArray(content?.footerLinks) && content.footerLinks.length > 0
+      ? content.footerLinks
+      : [
+          { label: "About", href: "/about" },
+          { label: "FAQ", href: "/faq" },
+          { label: "Track Order", href: "/track" },
+          { label: "Shipping & Returns", href: "/shipping-returns" },
+          { label: "Contact", href: "/contact" },
+          { label: "Search", href: "/search" },
+        ];
   return (
     <footer className="on-forest mt-auto overflow-hidden">
       {/* Support conversion card */}
-      <div className="page-container pt-14 md:pt-20">
+      {settings.supportEnabled && <div className="page-container pt-14 md:pt-20">
         <div className="flex flex-col gap-6 rounded-3xl bg-forest-elevated p-7 sm:p-10 md:flex-row md:items-center md:justify-between">
           <div className="max-w-xl">
             <p className="eyebrow mb-2 text-ivory/75">Direct Support</p>
@@ -27,11 +40,11 @@ export function Footer({
               Need help with sizing or an order?
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-ivory/80 md:text-base">
-              Reach our Dhaka studio directly on Facebook or phone — we&apos;re happy to help with measurements, fabric details, and Cash on Delivery updates.
+              Get help with product details, sizing, and orders.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <Button
+            {settings.facebookUrl && <Button
               href={settings.facebookUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -40,7 +53,7 @@ export function Footer({
             >
               <MessageCircle className="size-4" />
               Message on Facebook
-            </Button>
+            </Button>}
             <Button href="/contact" variant="hero-secondary" size="pill">
               Contact Us
             </Button>
@@ -48,40 +61,53 @@ export function Footer({
         </div>
       </div>
 
+      }
+
       {/* Main 4-column footer */}
       <div className="page-container pt-14 pb-10 md:pt-18">
         <div className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
           <div className="col-span-2 lg:col-span-1">
-            <Link href="/" aria-label="DEKOY Home" className="inline-flex">
+            <Link href="/" aria-label={`${brandName} Home`} className="inline-flex">
               <Logo tone="light" variant="lockup" className="h-11 w-auto" />
             </Link>
-            <p className="mt-4 max-w-xs text-sm leading-relaxed text-ivory/75">
-              {SITE_CONFIG.tagline} Crafted in {SITE_CONFIG.location}.
-            </p>
+            {tagline && (
+              <p className="mt-4 max-w-xs text-sm leading-relaxed text-ivory/75">
+                {tagline}
+              </p>
+            )}
             <div className="mt-6 flex items-center gap-2.5">
-              <a
+              {settings.facebookUrl && <a
                 href={settings.facebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label="DEKOY Facebook"
+                aria-label={`${brandName} Facebook`}
                 className="flex size-10 items-center justify-center rounded-full border border-ivory/20 text-ivory transition-colors hover:bg-ivory hover:text-forest"
               >
                 <MessageCircle className="size-4" />
-              </a>
-              <a
+              </a>}
+              {settings.instagramUrl && <a
+                href={settings.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${brandName} Instagram`}
+                className="flex size-10 items-center justify-center rounded-full border border-ivory/20 text-ivory transition-colors hover:bg-ivory hover:text-forest"
+              >
+                <Globe className="size-4" />
+              </a>}
+              {settings.supportEmail && <a
                 href={`mailto:${settings.supportEmail}`}
                 aria-label={settings.supportEmail}
                 className="flex size-10 items-center justify-center rounded-full border border-ivory/20 text-ivory transition-colors hover:bg-ivory hover:text-forest"
               >
                 <Mail className="size-4" />
-              </a>
-              <a
+              </a>}
+              {settings.supportPhone && <a
                 href={`tel:${settings.supportPhone.replace(/[^+\d]/g, "")}`}
                 aria-label={settings.supportPhone}
                 className="flex size-10 items-center justify-center rounded-full border border-ivory/20 text-ivory transition-colors hover:bg-ivory hover:text-forest"
               >
                 <Phone className="size-4" />
-              </a>
+              </a>}
             </div>
           </div>
 
@@ -116,73 +142,24 @@ export function Footer({
           <div>
             <h3 className={colTitle}>Brand</h3>
             <ul className="mt-3">
-              <li>
-                <Link href="/about" className={colLink}>
-                  About DEKOY
-                </Link>
-              </li>
-              <li>
-                <Link href="/faq" className={colLink}>
-                  FAQ
-                </Link>
-              </li>
-              <li>
-                <Link href="/track" className={colLink}>
-                  Track Order
-                </Link>
-              </li>
-              <li>
-                <Link href="/shipping-returns" className={colLink}>
-                  Shipping & Returns
-                </Link>
-              </li>
-              <li>
-                <Link href="/contact" className={colLink}>
-                  Contact
-                </Link>
-              </li>
-              <li>
-                <Link href="/search" className={colLink}>
-                  Search
-                </Link>
-              </li>
+              {footerLinks.map((item) => (
+                <li key={item.href}>
+                  <Link href={item.href} className={colLink}>
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
 
           <div className="col-span-2 sm:col-span-1">
             <h3 className={colTitle}>Connect</h3>
             <ul className="mt-3">
-              <li>
-                <a
-                  href={settings.facebookUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`${colLink} gap-1.5`}
-                >
-                  Facebook Page
-                  <ArrowUpRight className="size-3.5" />
-                </a>
-              </li>
-              <li>
-                <a
-                  href={`mailto:${settings.supportEmail}`}
-                  className={`${colLink} break-all`}
-                >
-                  {settings.supportEmail}
-                </a>
-              </li>
-              <li>
-                <a
-                  href={`tel:${settings.supportPhone.replace(/[^+\d]/g, "")}`}
-                  className={`${colLink} gap-1.5`}
-                >
-                  <Phone className="size-3.5" />
-                  {settings.supportPhone}
-                </a>
-              </li>
-              <li className="pt-2 text-xs text-ivory/60">
-                {SITE_CONFIG.location}
-              </li>
+              {settings.facebookUrl && <li><a className={colLink} href={settings.facebookUrl} target="_blank" rel="noopener noreferrer">Facebook <ArrowUpRight className="ml-1 size-3.5" /></a></li>}
+              {settings.instagramUrl && <li><a className={colLink} href={settings.instagramUrl} target="_blank" rel="noopener noreferrer">Instagram <ArrowUpRight className="ml-1 size-3.5" /></a></li>}
+              {settings.supportEmail && <li><a className={`${colLink} break-all`} href={`mailto:${settings.supportEmail}`}>{settings.supportEmail}</a></li>}
+              {settings.supportPhone && <li><a className={colLink} href={`tel:${settings.supportPhone.replace(/[^+\d]/g, "")}`}>{settings.supportPhone}</a></li>}
+              {(content?.location || settings.invoiceConfig?.address) && <li className="pt-2 text-xs text-ivory/60">{content?.location || settings.invoiceConfig?.address}</li>}
             </ul>
           </div>
         </div>
@@ -205,12 +182,12 @@ export function Footer({
             fontSize="124"
             letterSpacing="28"
           >
-            DEKOY
+            {brandName.toUpperCase()}
           </text>
         </svg>
 
         <div className="mt-8 flex flex-col-reverse items-center justify-between gap-4 border-t border-ivory/15 pt-6 text-xs text-ivory/70 sm:flex-row">
-          <p>© {new Date().getFullYear()} DEKOY. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} {brandName}. All rights reserved.</p>
           <div className="flex items-center gap-6">
             <Link
               href="/privacy"

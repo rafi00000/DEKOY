@@ -9,12 +9,28 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { SIZE_GUIDE_CHARTS } from "@/config/site";
+import type { SizeGuideDTO } from "@/types/storefront";
 
-export function SizeGuideDialog({ chartKey = "tops" }: { chartKey?: string }) {
+export function SizeGuideDialog({
+  chartKey,
+  sizeGuides,
+}: {
+  chartKey?: string;
+  sizeGuides?: SizeGuideDTO[];
+}) {
+  const normalizedKey = chartKey?.trim().toLowerCase();
+  if (!sizeGuides || sizeGuides.length === 0 || normalizedKey === "none") {
+    return null;
+  }
+
   const chart =
-    SIZE_GUIDE_CHARTS[chartKey as keyof typeof SIZE_GUIDE_CHARTS] ??
-    SIZE_GUIDE_CHARTS.tops;
+    (normalizedKey
+      ? sizeGuides.find((g) => g.key.toLowerCase() === normalizedKey)
+      : undefined) ?? sizeGuides[0];
+
+  if (!chart || chart.columns.length === 0 || chart.rows.length === 0) {
+    return null;
+  }
 
   return (
     <Dialog>
@@ -30,25 +46,23 @@ export function SizeGuideDialog({ chartKey = "tops" }: { chartKey?: string }) {
       <DialogContent className="max-w-lg rounded-[20px] bg-surface">
         <DialogHeader>
           <DialogTitle>{chart.title}</DialogTitle>
-          <DialogDescription>
-            Garment measurements in inches. If you are between sizes, we recommend sizing up for a relaxed drape.
-          </DialogDescription>
+          {chart.note && <DialogDescription>{chart.note}</DialogDescription>}
         </DialogHeader>
 
         <div className="mt-2 overflow-x-auto rounded-xl border border-line">
           <table className="w-full text-left text-sm">
             <thead className="bg-ivory text-xs font-semibold text-ink-muted">
               <tr>
-                {chart.columns.map((col) => (
-                  <th key={col} className="px-4 py-2.5">
+                {chart.columns.map((col, idx) => (
+                  <th key={`${col}-${idx}`} className="px-4 py-2.5">
                     {col}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {chart.rows.map((row) => (
-                <tr key={row[0]}>
+              {chart.rows.map((row, rIdx) => (
+                <tr key={`${row[0] ?? "row"}-${rIdx}`}>
                   {row.map((cell, idx) => (
                     <td
                       key={idx}

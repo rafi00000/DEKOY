@@ -306,12 +306,11 @@ export function ProductDetailView({
   const activeDeliveryZones = (siteSettings?.deliveryZones ?? []).filter(
     (z) => z.isActive !== false
   );
-  const returnPolicyCopy =
-    siteSettings?.returnPolicy?.trim() ||
-    "Easy 7-day size exchange on unworn items with original tags.";
-  const cancellationPolicyCopy =
-    siteSettings?.cancellationPolicy?.trim() ||
-    "Orders may be cancelled prior to dispatch.";
+  const activePaymentMethod = (siteSettings?.paymentMethods ?? []).find(
+    (m) => m.isActive
+  );
+  const returnPolicyCopy = siteSettings?.returnPolicy?.trim() || "";
+  const cancellationPolicyCopy = siteSettings?.cancellationPolicy?.trim() || "";
 
   const primaryCollection = product.collectionSlugs?.[0];
 
@@ -577,7 +576,10 @@ export function ProductDetailView({
                 <p className="text-xs font-semibold text-charcoal">
                   Size: <span className="font-normal text-ink-muted">{selectedSize}</span>
                 </p>
-                <SizeGuideDialog chartKey={product.sizeGuideKey} />
+                <SizeGuideDialog
+                  chartKey={product.sizeGuideKey}
+                  sizeGuides={siteSettings?.sizeGuides}
+                />
               </div>
 
               <div className="mt-2.5 grid grid-cols-4 gap-2 sm:grid-cols-5">
@@ -712,31 +714,45 @@ export function ProductDetailView({
             </div>
 
             {/* Dynamic Delivery & Exchange Quick Summary */}
-            <div className="mt-6 grid gap-2.5 rounded-[12px] border border-line bg-surface p-4 text-xs">
-              <div className="flex items-start gap-2.5">
-                <Truck className="mt-0.5 size-4 shrink-0 text-bottle" />
-                <div>
-                  <p className="font-semibold text-charcoal">Cash on Delivery Nationwide</p>
-                  <p className="mt-0.5 text-ink-muted">
-                    {activeDeliveryZones.length > 0
-                      ? activeDeliveryZones
-                          .map(
-                            (z) =>
-                              `${z.name}: ${formatMoney(z.feeMinor)} (${z.estimatedDays})`
-                          )
-                          .join(" · ")
-                      : "Inside Dhaka & Nationwide COD delivery"}
-                  </p>
-                </div>
+            {(activeDeliveryZones.length > 0 || activePaymentMethod || returnPolicyCopy) && (
+              <div className="mt-6 grid gap-2.5 rounded-[12px] border border-line bg-surface p-4 text-xs">
+                {(activeDeliveryZones.length > 0 || activePaymentMethod) && (
+                  <div className="flex items-start gap-2.5">
+                    <Truck className="mt-0.5 size-4 shrink-0 text-bottle" />
+                    <div>
+                      <p className="font-semibold text-charcoal">
+                        {activePaymentMethod?.label || "Delivery Options"}
+                      </p>
+                      {activeDeliveryZones.length > 0 && (
+                        <p className="mt-0.5 text-ink-muted">
+                          {activeDeliveryZones
+                            .map(
+                              (z) =>
+                                `${z.name}: ${formatMoney(z.feeMinor)}${z.estimatedDays ? ` (${z.estimatedDays})` : ""}`
+                            )
+                            .join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {returnPolicyCopy && (
+                  <div
+                    className={cn(
+                      "flex items-start gap-2.5",
+                      (activeDeliveryZones.length > 0 || activePaymentMethod) &&
+                        "border-t border-line pt-2.5"
+                    )}
+                  >
+                    <RefreshCw className="mt-0.5 size-4 shrink-0 text-bottle" />
+                    <div>
+                      <p className="font-semibold text-charcoal">Exchange &amp; Cancellation</p>
+                      <p className="mt-0.5 text-ink-muted">{returnPolicyCopy}</p>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="flex items-start gap-2.5 border-t border-line pt-2.5">
-                <RefreshCw className="mt-0.5 size-4 shrink-0 text-bottle" />
-                <div>
-                  <p className="font-semibold text-charcoal">Exchange & Cancellation</p>
-                  <p className="mt-0.5 text-ink-muted">{returnPolicyCopy}</p>
-                </div>
-              </div>
-            </div>
+            )}
 
             {/* Structured Fashion Details Accordions */}
             <h2 className="sr-only">Product details and specifications</h2>
@@ -791,19 +807,23 @@ export function ProductDetailView({
                 </AccordionItem>
               )}
 
-              <AccordionItem value="delivery">
-                <AccordionTrigger>Delivery & Exchanges</AccordionTrigger>
-                <AccordionContent className="space-y-1.5">
-                  <p>{returnPolicyCopy}</p>
-                  <p>{cancellationPolicyCopy}</p>
-                  {(siteSettings?.freeDeliveryThresholdMinor ?? 0) > 0 && (
-                    <p className="font-medium text-bottle">
-                      Complimentary delivery on orders over{" "}
-                      {formatMoney(siteSettings?.freeDeliveryThresholdMinor ?? 0)}.
-                    </p>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
+              {(returnPolicyCopy ||
+                cancellationPolicyCopy ||
+                (siteSettings?.freeDeliveryThresholdMinor ?? 0) > 0) && (
+                <AccordionItem value="delivery">
+                  <AccordionTrigger>Delivery &amp; Exchanges</AccordionTrigger>
+                  <AccordionContent className="space-y-1.5">
+                    {returnPolicyCopy && <p>{returnPolicyCopy}</p>}
+                    {cancellationPolicyCopy && <p>{cancellationPolicyCopy}</p>}
+                    {(siteSettings?.freeDeliveryThresholdMinor ?? 0) > 0 && (
+                      <p className="font-medium text-bottle">
+                        Complimentary delivery on orders over{" "}
+                        {formatMoney(siteSettings?.freeDeliveryThresholdMinor ?? 0)}.
+                      </p>
+                    )}
+                  </AccordionContent>
+                </AccordionItem>
+              )}
             </Accordion>
           </div>
         </div>

@@ -1,13 +1,16 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { TrackOrderClient } from "@/components/checkout/TrackOrderClient";
+import { getSiteSettings } from "@/services/catalogService";
 
 export const metadata: Metadata = {
   title: "Track Order",
-  description: "Track your DEKOY order delivery progress in real time.",
+  description: "Track your order delivery progress in real time.",
 };
 
-export default function TrackOrderPage() {
+export default async function TrackOrderPage() {
+  const settings = await getSiteSettings();
+
   return (
     <Suspense
       fallback={
@@ -16,7 +19,12 @@ export default function TrackOrderPage() {
         </div>
       }
     >
-      <TrackOrderClient />
+      <TrackOrderClient
+        storeName={settings.storeName}
+        supportEnabled={settings.supportEnabled}
+        supportPhone={settings.supportPhone}
+        facebookUrl={settings.facebookUrl}
+      />
     </Suspense>
   );
 }

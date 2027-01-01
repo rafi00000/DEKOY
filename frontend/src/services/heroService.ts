@@ -1,5 +1,4 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { FALLBACK_HERO_SETTINGS, FALLBACK_HERO_SLIDES } from "@/data/fallbackCatalog";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import type { HeroSlideDocument } from "@/models/HeroSlide";
 import type { HeroSettingsDTO, HeroSlideDTO } from "@/types/storefront";
@@ -10,6 +9,17 @@ interface RawHeroPayload {
   slides: HeroSlideDTO[];
   settings: HeroSettingsDTO;
 }
+
+const DEFAULT_HERO_SETTINGS: HeroSettingsDTO = {
+  layout: "split",
+  isEnabled: true,
+  autoplayEnabled: true,
+  autoplayIntervalMs: 8000,
+  fallbackHeading: "",
+  fallbackSubtitle: "",
+  fallbackCtaLabel: "Shop Collection",
+  fallbackCtaUrl: "/shop",
+};
 
 const MEM_TTL_MS = 30_000;
 let memHero: { data: RawHeroPayload; expiresAt: number } | null = null;
@@ -87,33 +97,27 @@ export function computeNextHeroRevalidateSeconds(
 
 async function fetchHeroFromSource(): Promise<RawHeroPayload> {
   if (isBackendApiConfigured()) {
-    try {
-      const res = await fetch(`${getBackendApiUrl()}/hero`, {
-        next: { tags: [HERO_CACHE_TAG], revalidate: 60 },
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          slides?: HeroSlideDTO[];
-          settings?: HeroSettingsDTO;
+    const res = await fetch(`${getBackendApiUrl()}/hero`, {
+      next: { tags: [HERO_CACHE_TAG], revalidate: 60 },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        slides?: HeroSlideDTO[];
+        settings?: HeroSettingsDTO;
+      };
+      if (data.settings) {
+        return {
+          slides: data.slides ?? [],
+          settings: { ...DEFAULT_HERO_SETTINGS, ...data.settings },
         };
-        if (data.settings) {
-          return {
-            slides: data.slides ?? [],
-            settings: { ...FALLBACK_HERO_SETTINGS, ...data.settings },
-          };
-        }
       }
-    } catch {
-      // Backend unreachable locally -> fall back cleanly
     }
+    throw new Error("Homepage hero unavailable.");
   }
 
   const { connectToDatabase, isDatabaseConfigured } = await import("@/lib/mongodb");
   if (!isDatabaseConfigured()) {
-    return {
-      slides: FALLBACK_HERO_SLIDES,
-      settings: FALLBACK_HERO_SETTINGS,
-    };
+    throw new Error("Homepage hero source is not configured.");
   }
 
   const [{ HeroSettingsModel }, { HeroSlideModel }] = await Promise.all([
@@ -131,19 +135,16 @@ async function fetchHeroFromSource(): Promise<RawHeroPayload> {
 
   const settings: HeroSettingsDTO = rawSettings
     ? {
+        layout: rawSettings.layout === "full" ? "full" : "split",
         isEnabled: rawSettings.isEnabled ?? true,
         autoplayEnabled: rawSettings.autoplayEnabled ?? true,
-        autoplayIntervalMs: rawSettings.autoplayIntervalMs ?? 6500,
-        fallbackHeading:
-          rawSettings.fallbackHeading || FALLBACK_HERO_SETTINGS.fallbackHeading,
-        fallbackSubtitle:
-          rawSettings.fallbackSubtitle || FALLBACK_HERO_SETTINGS.fallbackSubtitle,
-        fallbackCtaLabel:
-          rawSettings.fallbackCtaLabel || FALLBACK_HERO_SETTINGS.fallbackCtaLabel,
-        fallbackCtaUrl:
-          rawSettings.fallbackCtaUrl || FALLBACK_HERO_SETTINGS.fallbackCtaUrl,
+        autoplayIntervalMs: rawSettings.autoplayIntervalMs ?? 8000,
+        fallbackHeading: rawSettings.fallbackHeading ?? "",
+        fallbackSubtitle: rawSettings.fallbackSubtitle ?? "",
+        fallbackCtaLabel: rawSettings.fallbackCtaLabel ?? "Shop Collection",
+        fallbackCtaUrl: rawSettings.fallbackCtaUrl ?? "/shop",
       }
-    : FALLBACK_HERO_SETTINGS;
+    : DEFAULT_HERO_SETTINGS;
 
   return {
     slides: rawSlides.map(toSlideDTO),
@@ -153,7 +154,7 @@ async function fetchHeroFromSource(): Promise<RawHeroPayload> {
 
 const getNextCachedRawHero = unstable_cache(
   fetchHeroFromSource,
-  ["dekoy-public-hero"],
+  ["dekoy-public-hero-v3"],
   { tags: [HERO_CACHE_TAG], revalidate: 60 }
 );
 
@@ -213,19 +214,16 @@ export async function getAdminHeroData(backendToken?: string): Promise<RawHeroPa
 
   const settings: HeroSettingsDTO = rawSettings
     ? {
+        layout: rawSettings.layout === "full" ? "full" : "split",
         isEnabled: rawSettings.isEnabled ?? true,
         autoplayEnabled: rawSettings.autoplayEnabled ?? true,
-        autoplayIntervalMs: rawSettings.autoplayIntervalMs ?? 6500,
-        fallbackHeading:
-          rawSettings.fallbackHeading || FALLBACK_HERO_SETTINGS.fallbackHeading,
-        fallbackSubtitle:
-          rawSettings.fallbackSubtitle || FALLBACK_HERO_SETTINGS.fallbackSubtitle,
-        fallbackCtaLabel:
-          rawSettings.fallbackCtaLabel || FALLBACK_HERO_SETTINGS.fallbackCtaLabel,
-        fallbackCtaUrl:
-          rawSettings.fallbackCtaUrl || FALLBACK_HERO_SETTINGS.fallbackCtaUrl,
+        autoplayIntervalMs: rawSettings.autoplayIntervalMs ?? 8000,
+        fallbackHeading: rawSettings.fallbackHeading ?? "",
+        fallbackSubtitle: rawSettings.fallbackSubtitle ?? "",
+        fallbackCtaLabel: rawSettings.fallbackCtaLabel ?? "Shop Collection",
+        fallbackCtaUrl: rawSettings.fallbackCtaUrl ?? "/shop",
       }
-    : FALLBACK_HERO_SETTINGS;
+    : DEFAULT_HERO_SETTINGS;
 
   return {
     slides: rawSlides.map(toSlideDTO),

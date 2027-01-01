@@ -1,11 +1,5 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { cache } from "react";
-import {
-  FALLBACK_CATEGORIES,
-  FALLBACK_COLLECTIONS,
-  FALLBACK_PRODUCTS,
-  FALLBACK_SITE_SETTINGS,
-} from "@/data/fallbackCatalog";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import type {
   CategoryDTO,
@@ -30,51 +24,22 @@ export function revalidateCatalogCache() {
 
 async function fetchCatalogFromSource(): Promise<CatalogPayload> {
   if (isBackendApiConfigured()) {
-    try {
-      const base = getBackendApiUrl();
-      const [catRes, colRes, prodRes, setRes] = await Promise.all([
-        fetch(`${base}/categories`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } }),
-        fetch(`${base}/collections`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } }),
-        fetch(`${base}/products`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } }),
-        fetch(`${base}/settings`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } }),
-      ]);
-
-      if (catRes.ok && colRes.ok && prodRes.ok) {
-        const [rawCats, rawCols, rawProds, rawSettings] = await Promise.all([
-          catRes.json() as Promise<CategoryDTO[]>,
-          colRes.json() as Promise<CollectionDTO[]>,
-          prodRes.json() as Promise<ProductDTO[]>,
-          setRes.ok
-            ? (setRes.json() as Promise<SiteSettingsDTO>)
-            : Promise.resolve(FALLBACK_SITE_SETTINGS),
-        ]);
-
-        // Live backend responded cleanly: return actual MongoDB state (including empty store after reset)
-        return {
-          categories: rawCats.map((c) => ({
-            ...c,
-            productCount: rawProds.filter((p) => p.categorySlug === c.slug).length,
-          })),
-          collections: rawCols,
-          products: rawProds,
-          settings: { ...FALLBACK_SITE_SETTINGS, ...rawSettings },
-        };
-      }
-    } catch {
-      // Backend unreachable locally -> fall back cleanly
+    const base = getBackendApiUrl();
+    const responses = await Promise.all(
+      ["/categories", "/collections", "/products", "/settings"].map(path =>
+        fetch(`${base}${path}`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } })
+      )
+    );
+    if (responses.some(response => !response.ok)) throw new Error("Storefront catalog unavailable.");
+    const [categories, collections, products, settings] = await Promise.all(responses.map(response => response.json()));
+    if (![categories, collections, products].every(Array.isArray) || !settings || typeof settings !== "object") {
+      throw new Error("Invalid storefront catalog response.");
     }
+    return { categories, collections, products, settings };
   }
 
-  // Lazy-load Mongoose only when running without the separate Express backend
   const { connectToDatabase, isDatabaseConfigured } = await import("@/lib/mongodb");
-  if (!isDatabaseConfigured()) {
-    return {
-      categories: FALLBACK_CATEGORIES,
-      collections: FALLBACK_COLLECTIONS,
-      products: FALLBACK_PRODUCTS,
-      settings: FALLBACK_SITE_SETTINGS,
-    };
-  }
+  if (!isDatabaseConfigured()) throw new Error("Storefront catalog is not configured.");
 
   const [{ CategoryModel }, { CollectionModel }, { ProductModel }, { SiteSettingsModel }] =
     await Promise.all([
@@ -92,15 +57,6 @@ async function fetchCatalogFromSource(): Promise<CatalogPayload> {
     SiteSettingsModel.findOne({ key: "default" }).lean(),
   ]);
 
-  if (rawProds.length === 0 && rawCats.length === 0) {
-    return {
-      categories: FALLBACK_CATEGORIES,
-      collections: FALLBACK_COLLECTIONS,
-      products: FALLBACK_PRODUCTS,
-      settings: FALLBACK_SITE_SETTINGS,
-    };
-  }
-
   const products: ProductDTO[] = rawProds.map((p) => ({
     id: String(p._id),
     name: p.name,
@@ -112,6 +68,7 @@ async function fetchCatalogFromSource(): Promise<CatalogPayload> {
     compareAtPriceMinor: p.compareAtPriceMinor ?? null,
     status: p.status,
     badge: p.badge ?? null,
+    seo: p.seo,
     images: p.images ?? [],
     categorySlug: p.categorySlug,
     categoryName: p.categoryName,
@@ -131,6 +88,7 @@ async function fetchCatalogFromSource(): Promise<CatalogPayload> {
     image: c.image ?? "",
     imageAlt: c.imageAlt ?? c.name,
     sortOrder: c.sortOrder ?? 0,
+    seo: c.seo,
     productCount: products.filter((p) => p.categorySlug === c.slug).length,
   }));
 
@@ -146,29 +104,19 @@ async function fetchCatalogFromSource(): Promise<CatalogPayload> {
     desktopBannerImage: col.desktopBannerImage ?? "",
     mobileBannerImage: col.mobileBannerImage ?? "",
     isFeatured: Boolean(col.isFeatured),
+    seo: col.seo,
   }));
 
   const settings: SiteSettingsDTO = rawSettings
-    ? {
-        announcementEnabled: Boolean(rawSettings.announcementEnabled),
-        announcementText: rawSettings.announcementText ?? "",
-        announcementUrl: rawSettings.announcementUrl ?? "",
-        supportPhone:
-          rawSettings.supportPhone || FALLBACK_SITE_SETTINGS.supportPhone,
-        supportEmail:
-          rawSettings.supportEmail || FALLBACK_SITE_SETTINGS.supportEmail,
-        facebookUrl:
-          rawSettings.facebookUrl || FALLBACK_SITE_SETTINGS.facebookUrl,
-        supportEnabled: rawSettings.supportEnabled ?? true,
-      }
-    : FALLBACK_SITE_SETTINGS;
+    ? { ...rawSettings, supportEnabled: rawSettings.supportEnabled ?? true }
+    : { announcementEnabled: false, announcementText: "", supportPhone: "", supportEmail: "", facebookUrl: "", supportEnabled: false };
 
   return { categories, collections, products, settings };
 }
 
 const getNextCachedCatalog = unstable_cache(
   fetchCatalogFromSource,
-  ["dekoy-public-catalog"],
+  ["dekoy-public-catalog-v2"],
   { tags: [CATALOG_CACHE_TAG], revalidate: 60 }
 );
 

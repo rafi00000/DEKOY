@@ -72,6 +72,13 @@ function buildAllowlist(models) {
       model: models.CustomerAuthToken,
     });
   }
+  if (models.Review) {
+    list.push({
+      key: "reviews",
+      label: "Product Reviews",
+      model: models.Review,
+    });
+  }
   return list;
 }
 

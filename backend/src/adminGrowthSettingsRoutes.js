@@ -1,9 +1,11 @@
 const express = require("express");
+const { readStoreSettings } = require("./storeSettings");
+const { settingsPatch } = require("./storeSettingsValidation");
 const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const cloudinary = require("cloudinary").v2;
 const { z } = require("zod");
-const { Admin, AuditLog, Coupon, SiteSettings } = require("./models");
+const { Admin, AuditLog, Coupon, Review, SiteSettings } = require("./models");
 const {
   createDatabaseBackup,
   executeDatabaseReset,
@@ -162,58 +164,45 @@ router.delete(
 router.get(
   "/settings",
   route(async (_req, res) => {
-    let doc = await SiteSettings.findOne({ key: "default" }).lean();
-    if (!doc) {
-      doc = (await SiteSettings.create({ key: "default" })).toObject();
-    }
-    const defaultZones = [
-      { name: "Inside Dhaka", feeMinor: 8000, estimatedDays: "1-2 days", isActive: true },
-      { name: "Outside Dhaka", feeMinor: 15000, estimatedDays: "3-5 days", isActive: true },
-    ];
     res.setHeader("Cache-Control", "no-store");
-    res.json({
-      ...doc,
-      deliveryZones:
-        Array.isArray(doc.deliveryZones) && doc.deliveryZones.length > 0
-          ? doc.deliveryZones
-          : defaultZones,
-    });
+    res.json(await readStoreSettings());
   })
 );
 
 router.patch(
   "/settings",
   route(async (req, res) => {
-    const allowedKeys = [
-      "storeName",
-      "currencyCode",
-      "currencySymbol",
-      "timezone",
-      "announcementEnabled",
-      "announcementText",
-      "announcementUrl",
-      "supportPhone",
-      "supportEmail",
-      "facebookUrl",
-      "instagramUrl",
-      "supportEnabled",
-      "lowStockThreshold",
-      "freeDeliveryThresholdMinor",
-      "deliveryZones",
-      "paymentMethods",
-      "invoiceConfig",
-      "returnPolicy",
-      "cancellationPolicy",
-      "homepageSections",
-    ];
-    const patch = {};
-    for (const k of allowedKeys) {
-      if (req.body && req.body[k] !== undefined) patch[k] = req.body[k];
+    const parsed = settingsPatch.safeParse(req.body);
+    if (!parsed.success || !Object.keys(parsed.data).length) {
+      return res.status(400).json({
+        message: parsed.success ? "Provide at least one setting." : parsed.error.issues[0]?.message || "Invalid storefront settings.",
+      });
+    }
+    const { storefrontContent, ...patch } = parsed.data;
+    const unsetFields = {};
+    for (const [key, value] of Object.entries(storefrontContent ?? {})) {
+      if (key === "pages") {
+        for (const [page, fields] of Object.entries(value)) {
+          if (fields === null) {
+            unsetFields[`storefrontContent.pages.${page}`] = 1;
+          } else {
+            patch[`storefrontContent.pages.${page}`] = fields;
+          }
+        }
+      } else if (value === null) {
+        unsetFields[`storefrontContent.${key}`] = 1;
+      } else {
+        patch[`storefrontContent.${key}`] = value;
+      }
+    }
+    const updateOp = { $set: { ...patch, key: "default" } };
+    if (Object.keys(unsetFields).length > 0) {
+      updateOp.$unset = unsetFields;
     }
     const doc = await SiteSettings.findOneAndUpdate(
       { key: "default" },
-      { $set: { ...patch, key: "default" } },
-      { upsert: true, new: true }
+      updateOp,
+      { upsert: true, new: true, runValidators: true }
     ).lean();
 
     await AuditLog.create({
@@ -221,12 +210,41 @@ router.patch(
       entityId: "default",
       action: "update",
       actorEmail: req.admin?.email || "admin",
-      summary: `Updated store/CMS settings (${Object.keys(patch).join(", ")})`,
+      summary: `Updated store/CMS settings (${[...Object.keys(patch), ...Object.keys(unsetFields)].join(", ")})`,
     }).catch(() => {});
 
     res.json(doc);
   })
 );
+
+router.get("/reviews", route(async (req, res) => {
+  const status = z.enum(["pending", "published", "hidden"]).safeParse(req.query.status ?? "pending");
+  if (!status.success) return res.status(400).json({ message: "Invalid review status." });
+  const page = Math.max(1, Math.min(10000, Math.floor(Number(req.query.page) || 1)));
+  const filter = { status: status.data };
+  const [reviews, count] = await Promise.all([
+    Review.find(filter).select("rating body status productId createdAt")
+      .populate({ path: "productId", select: "name slug" })
+      .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 25).limit(25).lean(),
+    Review.countDocuments(filter),
+  ]);
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ reviews, count });
+}));
+
+router.patch("/reviews/:id", route(async (req, res) => {
+  const status = z.enum(["published", "hidden"]).safeParse(req.body?.status);
+  if (!status.success || !/^[a-f\d]{24}:[a-f\d]{24}$/.test(req.params.id)) {
+    return res.status(400).json({ message: "Invalid review or status." });
+  }
+  const result = await Review.updateOne({ _id: req.params.id }, { $set: { status: status.data } }, { runValidators: true });
+  if (!result.matchedCount) return res.status(404).json({ message: "Review not found." });
+  await AuditLog.create({
+    entityType: "review", entityId: req.params.id, action: "update", actorEmail: req.admin.email,
+    summary: `Review marked ${status.data}`,
+  }).catch(() => {});
+  res.json({ ok: true });
+}));
 
 // ---------- Audit Logs & Admin Password ----------
 router.get(

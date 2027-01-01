@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MockCommerceAdapter } from "@/services/commerce/mockAdapter";
+import {
+  CommerceUnavailableError,
+  MockCommerceAdapter,
+} from "@/services/commerce/mockAdapter";
 import { guestCheckoutFormSchema } from "@/validations/checkout";
 
-describe("Guest COD Checkout & MockCommerceAdapter", () => {
+describe("COD Checkout Validation & Commerce Adapter", () => {
   it("validates Bangladeshi phone and delivery fields", () => {
     const ok = guestCheckoutFormSchema.safeParse({
       fullName: "Rafi Ahmed",
@@ -26,37 +29,26 @@ describe("Guest COD Checkout & MockCommerceAdapter", () => {
     expect(bad.success).toBe(false);
   });
 
-  it("computes server totals in minor units and rejects out-of-stock SKUs", async () => {
-    const receipt = await MockCommerceAdapter.createOrder({
-      fullName: "Rafi Ahmed",
-      phone: "01799-093453",
-      district: "Dhaka",
-      area: "Dhanmondi",
-      addressLine1: "Dhanmondi, Dhaka",
-      city: "Dhaka",
-      deliveryNote: "",
-      paymentMethod: "cod",
-      idempotencyKey: "test-idem-key-12345",
-      items: [{ productId: "prod-1", sku: "DKY-HD-01-BG-M", quantity: 2 }],
-    });
-
-    expect(receipt.isMockOrder).toBe(true);
-    expect(receipt.currency).toBe("BDT");
-    expect(receipt.totalMinor).toBe(245000 * 2);
-
-    await expect(
-      MockCommerceAdapter.createOrder({
-        fullName: "Rafi Ahmed",
-        phone: "01799-093453",
-        district: "Dhaka",
-        area: "Dhanmondi",
-        addressLine1: "Dhanmondi, Dhaka",
-        city: "Dhaka",
-        deliveryNote: "",
-        paymentMethod: "cod",
-        idempotencyKey: "test-idem-key-soldout",
-        items: [{ productId: "prod-1", sku: "DKY-HD-01-CH-L", quantity: 1 }],
-      })
-    ).rejects.toThrow();
+  it("refuses to create mock orders when backend API is not configured", async () => {
+    const prev = process.env.NEXT_PUBLIC_API_URL;
+    delete process.env.NEXT_PUBLIC_API_URL;
+    try {
+      await expect(
+        MockCommerceAdapter.createOrder({
+          fullName: "Rafi Ahmed",
+          phone: "01799-093453",
+          district: "Dhaka",
+          area: "Dhanmondi",
+          addressLine1: "Dhanmondi, Dhaka",
+          city: "Dhaka",
+          deliveryNote: "",
+          paymentMethod: "cod",
+          idempotencyKey: "test-idem-key-12345",
+          items: [{ productId: "prod-1", sku: "DKY-HD-01-BG-M", quantity: 2 }],
+        })
+      ).rejects.toBeInstanceOf(CommerceUnavailableError);
+    } finally {
+      if (prev !== undefined) process.env.NEXT_PUBLIC_API_URL = prev;
+    }
   });
 });

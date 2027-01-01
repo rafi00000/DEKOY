@@ -139,7 +139,7 @@ export function buildCustomerInvoiceData(
     settings?.storeName?.trim() ||
     SITE_CONFIG.name;
   const websiteDisplay = cleanWebsiteHost(SITE_CONFIG.url);
-  const contactPhone = settings?.supportPhone?.trim() || SITE_CONFIG.phone;
+  const contactPhone = settings?.supportPhone?.trim() || "";
 
   // Complete delivery address built cleanly without duplicate commas
   const addressParts = [
@@ -304,6 +304,8 @@ export function buildCustomerInvoiceData(
     summaryRows,
     finalRowLabel,
     finalRowAmountText,
-    footerMessage: "Thank you for shopping with DEKOY.",
+    footerMessage:
+      settings?.invoiceConfig?.footerNote?.trim() ||
+      `Thank you for shopping with ${businessName}.`,
   };
 }

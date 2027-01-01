@@ -28,7 +28,7 @@ export default function CartPage() {
         <EmptyState
           icon={<ShoppingBag className="size-6" />}
           title="Your bag is empty"
-          description="Explore our menswear hoodies, breathable shirts, and polos to get started."
+          description="Browse our catalog and add items to your bag to get started."
           action={
             <Button href="/shop" variant="brand" size="pill">
               Continue Shopping

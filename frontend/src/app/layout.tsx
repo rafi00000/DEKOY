@@ -28,15 +28,13 @@ const notoBengali = Noto_Sans_Bengali({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_CONFIG.url),
   title: {
-    default: `${SITE_CONFIG.name} — Contemporary Fashion`,
+    default: SITE_CONFIG.name,
     template: `%s — ${SITE_CONFIG.name}`,
   },
-  description: SITE_CONFIG.description,
   openGraph: {
     siteName: SITE_CONFIG.name,
     type: "website",
-    title: `${SITE_CONFIG.name} — Contemporary Fashion`,
-    description: SITE_CONFIG.description,
+    title: SITE_CONFIG.name,
   },
   icons: {
     icon: "/brand/dekoy-mark.png",

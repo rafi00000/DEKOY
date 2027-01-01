@@ -20,7 +20,7 @@ const OrderSchema = new Schema(
   {
     orderNumber: { type: String, required: true, unique: true },
     idempotencyKey: { type: String, required: true, unique: true },
-    isMockOrder: { type: Boolean, default: true },
+    isMockOrder: { type: Boolean, default: false },
     status: {
       type: String,
       enum: ["pending", "confirmed", "processing", "shipped", "delivered", "cancelled"],
@@ -29,8 +29,8 @@ const OrderSchema = new Schema(
     paymentMethod: { type: String, required: true, default: "cod" },
     paymentStatus: {
       type: String,
-      enum: ["mock_pending", "unpaid", "paid", "failed", "refunded"],
-      default: "mock_pending",
+      enum: ["unpaid", "partially_paid", "paid", "partially_refunded", "refunded", "failed", "mock_pending"],
+      default: "unpaid",
     },
     currency: { type: String, required: true, default: "BDT" },
     customer: {

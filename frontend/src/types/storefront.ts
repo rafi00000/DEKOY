@@ -162,6 +162,32 @@ export interface HomepageSectionConfigDTO {
   sortOrder: number;
 }
 
+export interface SizeGuideDTO {
+  key: string;
+  title: string;
+  note?: string;
+  columns: string[];
+  rows: string[][];
+}
+
+export type StorefrontPageKey = "about" | "contact" | "faq" | "privacy" | "terms" | "shipping";
+export type StorefrontPageContent = { title: string; body: string; description: string };
+export type StorefrontLink = { label: string; href: string };
+export interface StorefrontContent {
+  siteTitle?: string;
+  siteDescription?: string;
+  tagline?: string;
+  location?: string;
+  editorialCollectionSlug?: string;
+  brandStoryImage?: string;
+  shopEyebrow?: string;
+  shopTitle?: string;
+  shopDescription?: string;
+  navigation?: StorefrontLink[] | null;
+  footerLinks?: StorefrontLink[] | null;
+  pages?: Partial<Record<StorefrontPageKey, StorefrontPageContent | null>>;
+}
+
 export interface SiteSettingsDTO {
   storeEpoch?: number;
   storeName?: string;
@@ -183,5 +209,7 @@ export interface SiteSettingsDTO {
   invoiceConfig?: InvoiceConfigDTO;
   returnPolicy?: string;
   cancellationPolicy?: string;
+  sizeGuides?: SizeGuideDTO[];
   homepageSections?: HomepageSectionConfigDTO[];
+  storefrontContent?: StorefrontContent;
 }

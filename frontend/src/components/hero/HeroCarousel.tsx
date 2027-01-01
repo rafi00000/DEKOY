@@ -23,11 +23,15 @@ export function HeroCarousel({
   slides,
   settings,
   previewViewport,
+  storeName,
+  location,
 }: {
   slides: HeroSlideDTO[];
   settings: HeroSettingsDTO;
   /** Used in Admin CMS preview to force mobile or desktop frame aspect */
   previewViewport?: "desktop" | "mobile";
+  storeName?: string;
+  location?: string;
 }) {
   const reducedMotion = useSyncExternalStore(
     subscribeMedia(REDUCED_MOTION_QUERY),
@@ -93,7 +97,13 @@ export function HeroCarousel({
   }, [autoplayActive, settings.autoplayIntervalMs, count]);
 
   if (!settings.isEnabled || count === 0) {
-    return <HeroFallback settings={settings} />;
+    return (
+      <HeroFallback
+        settings={settings}
+        storeName={storeName}
+        location={location}
+      />
+    );
   }
 
   const active = slides[activeIndex];

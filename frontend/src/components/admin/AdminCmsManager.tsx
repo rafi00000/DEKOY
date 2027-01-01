@@ -1,5 +1,7 @@
 "use client";
 
+import { StorefrontContentFields } from "./StorefrontContentFields";
+import { AdminReviewQueue } from "./AdminReviewQueue";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -16,7 +18,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import type { HomepageSectionConfigDTO, SiteSettingsDTO } from "@/types/storefront";
+import type {
+  CollectionDTO,
+  HomepageSectionConfigDTO,
+  SiteSettingsDTO,
+} from "@/types/storefront";
 
 const DEFAULT_SECTIONS: HomepageSectionConfigDTO[] = [
   { key: "hero", label: "Dynamic Hero Banner", visible: true, sortOrder: 0 },
@@ -31,8 +37,10 @@ const DEFAULT_SECTIONS: HomepageSectionConfigDTO[] = [
 
 export function AdminCmsManager({
   initialSettings,
+  collections = [],
 }: {
   initialSettings: SiteSettingsDTO;
+  collections?: CollectionDTO[];
 }) {
   const router = useRouter();
   const [announcementEnabled, setAnnouncementEnabled] = useState(
@@ -50,11 +58,13 @@ export function AdminCmsManager({
   const [supportEmail, setSupportEmail] = useState(initialSettings.supportEmail ?? "");
   const [sections, setSections] = useState<HomepageSectionConfigDTO[]>(() => {
     const incoming = initialSettings.homepageSections;
-    if (incoming && incoming.length > 0) {
+    if (incoming) {
       return [...incoming].sort((a, b) => a.sortOrder - b.sortOrder);
     }
     return DEFAULT_SECTIONS;
   });
+  const [content, setContent] = useState(initialSettings.storefrontContent ?? {});
+  const [imageBusy, setImageBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const moveSection = (idx: number, dir: -1 | 1) => {
@@ -72,6 +82,12 @@ export function AdminCmsManager({
     );
   };
 
+  const renameSection = (idx: number, label: string) => {
+    setSections((prev) =>
+      prev.map((s, i) => (i === idx ? { ...s, label } : s))
+    );
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -80,6 +96,7 @@ export function AdminCmsManager({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          storefrontContent: content,
           announcementEnabled,
           announcementText: announcementText.trim(),
           announcementUrl: announcementUrl.trim(),
@@ -91,7 +108,7 @@ export function AdminCmsManager({
         }),
       });
       if (!res.ok) {
-        toast.error("Failed to save CMS changes");
+        toast.error((await res.json().catch(() => null))?.message || "Failed to save CMS changes");
         return;
       }
       toast.success("Website CMS updated — storefront revalidated");
@@ -150,6 +167,12 @@ export function AdminCmsManager({
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
+        <StorefrontContentFields
+          value={content}
+          onChange={setContent}
+          collections={collections}
+          onImageBusyChange={setImageBusy}
+        />
         {/* Announcement Bar */}
         <section className="space-y-4 rounded-2xl border border-line bg-surface p-6">
           <div className="flex items-center justify-between">
@@ -203,9 +226,15 @@ export function AdminCmsManager({
                 key={sec.key}
                 className="flex items-center justify-between gap-3 px-4 py-3 text-sm"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex flex-1 items-center gap-3 min-w-0">
                   <span className="font-mono text-xs text-ink-muted">#{idx + 1}</span>
-                  <span className="truncate font-semibold text-charcoal">{sec.label}</span>
+                  <Input
+                    aria-label={`Section ${idx + 1} heading`}
+                    maxLength={100}
+                    value={sec.label}
+                    onChange={(e) => renameSection(idx, e.target.value)}
+                    className="h-9 max-w-xs bg-surface text-sm font-medium"
+                  />
                 </div>
                 <div className="flex items-center gap-2">
                   <Switch
@@ -280,11 +309,12 @@ export function AdminCmsManager({
           </div>
         </section>
 
-        <Button type="submit" disabled={saving} variant="brand" size="pill">
+        <Button type="submit" disabled={saving || imageBusy} variant="brand" size="pill">
           <Save className="size-4" />
-          {saving ? "Publishing CMS..." : "Save & Publish CMS"}
+          {saving ? "Publishing CMS..." : imageBusy ? "Uploading image..." : "Save & Publish CMS"}
         </Button>
       </form>
+      <AdminReviewQueue />
     </div>
   );
 }

@@ -19,6 +19,7 @@ export default async function CheckoutPage() {
     >
       <CheckoutClient
         deliveryZones={settings.deliveryZones}
+        paymentMethods={settings.paymentMethods}
         freeDeliveryThresholdMinor={settings.freeDeliveryThresholdMinor ?? 0}
       />
     </Suspense>

@@ -1,50 +1,40 @@
 import type { Metadata } from "next";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
+import { getSiteSettings } from "@/services/catalogService";
+import { ManagedPage } from "@/components/storefront/ManagedPage";
+import { Button } from "@/components/ui/button";
 
-export const metadata: Metadata = {
-  title: "FAQ",
-  description: "Frequently asked questions about DEKOY sizing, orders, and delivery.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const settings = await getSiteSettings();
+  const content = settings.storefrontContent?.pages?.faq;
+  return content
+    ? { title: content.title, description: content.description || undefined }
+    : {
+        title: "FAQ",
+        description: "Frequently asked questions about sizing, orders, and delivery.",
+      };
+}
 
-const FAQS = [
-  {
-    q: "How do I place an order?",
-    a: "Browse our collection, select your color and size, add pieces to your bag, and complete our quick guest checkout with Cash on Delivery — no account required.",
-  },
-  {
-    q: "What currency and payment methods are supported?",
-    a: "All prices are listed in Bangladeshi Taka (BDT / ৳). We currently offer Cash on Delivery (COD) across Bangladesh.",
-  },
-  {
-    q: "How do I choose the right size?",
-    a: "Every product page includes a Size Guide modal with chest, length, and shoulder measurements in inches. If you prefer a looser fit, consider sizing up.",
-  },
-  {
-    q: "Can I exchange a size after delivery?",
-    a: "Yes. Unworn pieces with original tags can be exchanged within 7 days of delivery by contacting us on Facebook or calling 01799-093453.",
-  },
-];
+export default async function FaqPage() {
+  const settings = await getSiteSettings();
+  const content = settings.storefrontContent?.pages?.faq;
+  if (content) return <ManagedPage content={content} />;
 
-export default function FaqPage() {
   return (
     <div className="page-container py-12 md:py-16">
-      <div className="mx-auto max-w-2xl">
+      <div className="mx-auto max-w-2xl space-y-5">
         <p className="eyebrow eyebrow-tick mb-2">Help Center</p>
         <h1 className="section-heading text-4xl">Frequently Asked Questions</h1>
-
-        <Accordion type="single" collapsible className="mt-8 border-t border-line">
-          {FAQS.map((item, idx) => (
-            <AccordionItem key={item.q} value={`faq-${idx}`}>
-              <AccordionTrigger>{item.q}</AccordionTrigger>
-              <AccordionContent>{item.a}</AccordionContent>
-            </AccordionItem>
-          ))}
-        </Accordion>
+        <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
+          FAQ entries have not been published yet. For questions about orders, sizing, or delivery, please contact our support team.
+        </p>
+        <div className="flex flex-wrap gap-3 pt-2">
+          <Button href="/contact" variant="brand" size="pill">
+            Contact Support
+          </Button>
+          <Button href="/shipping-returns" variant="brand-outline" size="pill">
+            Shipping &amp; Returns
+          </Button>
+        </div>
       </div>
     </div>
   );

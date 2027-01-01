@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProductDetailView } from "@/components/product/ProductDetailView";
+import { ProductReviews } from "@/components/product/ProductReviews";
 import { SITE_CONFIG } from "@/config/site";
 import { buildImageUrl } from "@/lib/imageLoader";
 import { getRecommendedProducts } from "@/lib/recommendations";
@@ -72,7 +73,7 @@ export default async function ProductDetailPage({
     image: product.images.map((i) => buildImageUrl(i.publicId, 1200)),
     sku: product.variants[0]?.sku,
     category: product.categoryName,
-    brand: { "@type": "Brand", name: SITE_CONFIG.name },
+    brand: { "@type": "Brand", name: siteSettings.storeName?.trim() || SITE_CONFIG.name },
     offers:
       product.variants.length > 1
         ? {
@@ -108,7 +109,7 @@ export default async function ProductDetailPage({
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
       />
       <ProductDetailView
         product={product}
@@ -116,6 +117,7 @@ export default async function ProductDetailPage({
         catalogProducts={allProducts}
         siteSettings={siteSettings}
       />
+      <ProductReviews key={product.id} productId={product.id} />
     </>
   );
 }

@@ -21,10 +21,10 @@ export async function generateMetadata({
   ]);
   const col = collections.find((c) => c.slug === slug);
   const cat = categories.find((c) => c.slug === slug);
-  const title = col?.name || cat?.name || "Collection";
+  const title = col?.seo?.title || cat?.seo?.title || col?.name || cat?.name || "Collection";
   return {
     title,
-    description: col?.description || cat?.description || `Explore ${title} at DEKOY.`,
+    description: col?.seo?.description || cat?.seo?.description || col?.description || cat?.description || `Explore ${title} at DEKOY.`,
   };
 }
 

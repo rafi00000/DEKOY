@@ -3,6 +3,7 @@ import { getCustomerSessionToken } from "@/lib/customerAuth";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import {
   CommerceConflictError,
+  CommerceUnavailableError,
   CommerceValidationError,
   MockCommerceAdapter,
 } from "@/services/commerce/mockAdapter";
@@ -40,6 +41,9 @@ export async function POST(request: Request) {
     const receipt = await MockCommerceAdapter.createOrder(parsed.data, customerToken);
     return NextResponse.json(receipt, { status: 201 });
   } catch (err) {
+    if (err instanceof CommerceUnavailableError) {
+      return NextResponse.json({ message: err.message }, { status: 503 });
+    }
     if (err instanceof CommerceConflictError) {
       return NextResponse.json({ message: err.message }, { status: 409 });
     }

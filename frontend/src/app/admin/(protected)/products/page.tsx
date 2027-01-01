@@ -3,7 +3,13 @@ import { requireAdmin } from "@/lib/auth";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import { AdminProductsManager } from "@/components/admin/AdminProductsManager";
 import { EmptyState } from "@/components/ui/EmptyState";
-import type { CategoryDTO, CollectionDTO, ProductDTO } from "@/types/storefront";
+import type {
+  CategoryDTO,
+  CollectionDTO,
+  ProductDTO,
+  SiteSettingsDTO,
+  SizeGuideDTO,
+} from "@/types/storefront";
 
 export const dynamic = "force-dynamic";
 
@@ -22,21 +28,27 @@ export default async function AdminProductsPage() {
   let products: ProductDTO[] = [];
   let categories: CategoryDTO[] = [];
   let collections: CollectionDTO[] = [];
+  let sizeGuides: SizeGuideDTO[] = [];
   let failed = false;
 
   try {
     const base = getBackendApiUrl();
     const headers = { Authorization: `Bearer ${admin.backendToken}` };
-    const [pRes, cRes, colRes] = await Promise.all([
+    const [pRes, cRes, colRes, sRes] = await Promise.all([
       fetch(`${base}/admin/products`, { headers, cache: "no-store" }),
       fetch(`${base}/admin/categories`, { headers, cache: "no-store" }),
       fetch(`${base}/admin/collections`, { headers, cache: "no-store" }),
+      fetch(`${base}/admin/settings`, { headers, cache: "no-store" }),
     ]);
     if (!pRes.ok || !cRes.ok) failed = true;
     else {
       products = await pRes.json();
       categories = await cRes.json();
       collections = colRes.ok ? await colRes.json() : [];
+      if (sRes.ok) {
+        const settings = (await sRes.json()) as SiteSettingsDTO;
+        sizeGuides = settings.sizeGuides ?? [];
+      }
     }
   } catch {
     failed = true;
@@ -57,6 +69,7 @@ export default async function AdminProductsPage() {
       initialProducts={products}
       categories={categories}
       collections={collections}
+      sizeGuides={sizeGuides}
     />
   );
 }

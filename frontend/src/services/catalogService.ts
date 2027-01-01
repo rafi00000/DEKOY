@@ -1,4 +1,5 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { cache } from "react";
 import {
   FALLBACK_CATEGORIES,
   FALLBACK_COLLECTIONS,
@@ -22,18 +23,9 @@ interface CatalogPayload {
   settings: SiteSettingsDTO;
 }
 
-const MEM_TTL_MS = 30_000;
-let memCatalog: { data: CatalogPayload; expiresAt: number } | null = null;
-let inflightCatalog: Promise<CatalogPayload> | null = null;
-
 export function revalidateCatalogCache() {
-  memCatalog = null;
-  inflightCatalog = null;
   revalidateTag(CATALOG_CACHE_TAG, { expire: 0 });
-  revalidatePath("/");
-  revalidatePath("/shop");
-  revalidatePath("/collections");
-  revalidatePath("/checkout");
+  revalidatePath("/(storefront)", "layout");
 }
 
 async function fetchCatalogFromSource(): Promise<CatalogPayload> {
@@ -180,23 +172,7 @@ const getNextCachedCatalog = unstable_cache(
   { tags: [CATALOG_CACHE_TAG], revalidate: 60 }
 );
 
-async function getCachedCatalog(): Promise<CatalogPayload> {
-  const now = Date.now();
-  if (memCatalog && memCatalog.expiresAt > now) {
-    return memCatalog.data;
-  }
-  if (!inflightCatalog) {
-    inflightCatalog = getNextCachedCatalog()
-      .then((data) => {
-        memCatalog = { data, expiresAt: Date.now() + MEM_TTL_MS };
-        return data;
-      })
-      .finally(() => {
-        inflightCatalog = null;
-      });
-  }
-  return inflightCatalog;
-}
+const getCachedCatalog = cache(getNextCachedCatalog);
 
 export async function getCategories(): Promise<CategoryDTO[]> {
   const { categories, products } = await getCachedCatalog();

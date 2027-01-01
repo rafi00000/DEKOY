@@ -590,7 +590,7 @@ export function Header({ categories }: { categories: CategoryDTO[] }) {
       />
 
       {searchMounted && (
-        <SearchModal open={isSearchOpen} onClose={closeSearch} />
+        <SearchModal open={isSearchOpen} onClose={closeSearch} categories={categories} />
       )}
     </header>
   );

@@ -9,22 +9,16 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SearchResultSkeleton } from "@/components/motion/Skeletons";
 import { formatMoney } from "@/lib/money";
-import type { ProductDTO } from "@/types/storefront";
-
-const QUICK_CATEGORIES = [
-  { label: "Hoodies", href: "/collections/hoodies" },
-  { label: "Shirts", href: "/collections/shirts" },
-  { label: "Polos", href: "/collections/polos" },
-  { label: "Womenswear", href: "/collections/womenswear" },
-  { label: "New Arrivals", href: "/collections/new-arrivals" },
-];
+import type { CategoryDTO, ProductDTO } from "@/types/storefront";
 
 export function SearchModal({
   open,
   onClose,
+  categories,
 }: {
   open: boolean;
   onClose: () => void;
+  categories: CategoryDTO[];
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -114,7 +108,10 @@ export function SearchModal({
               </p>
               <p className="eyebrow mb-2.5">Browse</p>
               <div className="flex flex-wrap gap-2">
-                {QUICK_CATEGORIES.map((item) => (
+                {categories.slice(0, 4).map((category) => ({
+                  label: category.name,
+                  href: `/collections/${category.slug}`,
+                })).concat({ label: "New Arrivals", href: "/collections/new-arrivals" }).map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}

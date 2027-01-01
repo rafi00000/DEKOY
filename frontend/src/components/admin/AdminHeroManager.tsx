@@ -265,15 +265,21 @@ export function AdminHeroManager({
   };
 
   const saveGlobalSettings = async () => {
+    const interval = Number(settings.autoplayIntervalMs);
+    if (!Number.isFinite(interval) || interval < 4000 || interval > 12000) {
+      toast.error("Autoplay interval must be between 4000 and 12000 ms.");
+      return;
+    }
     setSavingSettings(true);
     try {
       const res = await fetch("/api/admin/hero/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
+        body: JSON.stringify({ ...settings, autoplayIntervalMs: Math.round(interval) }),
       });
       if (!res.ok) {
-        toast.error("Failed to save global hero settings");
+        const err = await res.json().catch(() => null);
+        toast.error(err?.message || "Failed to save global hero settings");
         return;
       }
       toast.success("Hero settings updated");
@@ -335,7 +341,7 @@ export function AdminHeroManager({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-ivory px-4 py-3">
               <div>
                 <p className="text-xs font-semibold text-charcoal">Hero Enabled</p>
-                <p className="text-2xs text-ink-muted">Off shows fallback</p>
+                <p className="text-2xs text-ink-muted">Off hides hero section</p>
               </div>
               <Switch
                 checked={settings.isEnabled}
@@ -357,7 +363,7 @@ export function AdminHeroManager({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="autoplayInterval">Interval (ms, 7000–10000 rec.)</Label>
+              <Label htmlFor="autoplayInterval">Interval (ms, 4000–12000)</Label>
               <Input
                 id="autoplayInterval"
                 type="number"

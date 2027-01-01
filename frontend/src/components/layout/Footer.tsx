@@ -18,17 +18,16 @@ export function Footer({
   const content = settings.storefrontContent;
   const brandName = settings.storeName?.trim() || "DEKOY";
   const tagline = content?.tagline?.trim();
-  const footerLinks =
-    Array.isArray(content?.footerLinks) && content.footerLinks.length > 0
-      ? content.footerLinks
-      : [
-          { label: "About", href: "/about" },
-          { label: "FAQ", href: "/faq" },
-          { label: "Track Order", href: "/track" },
-          { label: "Shipping & Returns", href: "/shipping-returns" },
-          { label: "Contact", href: "/contact" },
-          { label: "Search", href: "/search" },
-        ];
+  const footerLinks = Array.isArray(content?.footerLinks)
+    ? content.footerLinks
+    : [
+        { label: "About", href: "/about" },
+        { label: "FAQ", href: "/faq" },
+        { label: "Track Order", href: "/track" },
+        { label: "Shipping & Returns", href: "/shipping-returns" },
+        { label: "Contact", href: "/contact" },
+        { label: "Search", href: "/search" },
+      ];
   return (
     <footer className="on-forest mt-auto overflow-hidden">
       {/* Support conversion card */}

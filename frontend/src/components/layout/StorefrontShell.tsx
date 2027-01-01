@@ -25,7 +25,7 @@ export function StorefrontShell({
       />
       <Header
         categories={categories}
-        navigation={settings.storefrontContent?.navigation ?? undefined}
+        navigation={settings.storefrontContent?.navigation}
         facebookUrl={settings.supportEnabled ? settings.facebookUrl : ""}
         storeName={settings.storeName}
       />

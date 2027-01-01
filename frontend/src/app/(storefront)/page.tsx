@@ -7,6 +7,11 @@ import { BrandStory } from "@/components/storefront/BrandStory";
 import { TrustStrip } from "@/components/storefront/TrustStrip";
 import { Reveal } from "@/components/ui/Reveal";
 import {
+  selectBestSellers,
+  selectNewArrivals,
+  selectSeasonalArchive,
+} from "@/lib/catalogSelections";
+import {
   getCategories,
   getCollections,
   getProducts,
@@ -35,25 +40,30 @@ export default async function HomePage() {
       getCollections(),
     ]);
 
-  const newArrivals = products.filter((p) => p.isNewArrival);
-  const bestSellers = products.filter((p) => p.isBestSeller);
-  const saleItems = products.filter(
-    (p) => p.compareAtPriceMinor && p.compareAtPriceMinor > p.priceMinor
-  );
+  const newArrivals = selectNewArrivals(products, { limit: 8 });
+  const bestSellers = selectBestSellers(products, { limit: 8 });
+  const saleItems = selectSeasonalArchive(products, { limit: 8 });
 
   const editorialSlug = siteSettings.storefrontContent?.editorialCollectionSlug;
   const editorial = editorialSlug
-    ? collections.find(collection => collection.slug === editorialSlug)
-    : collections.find(collection => collection.type === "curated" && collection.isFeatured);
+    ? collections.find((collection) => collection.slug === editorialSlug)
+    : collections.find((collection) => collection.type === "curated" && collection.isFeatured);
   const configured = siteSettings.homepageSections;
-  const sectionLabel = (key: string, defaultLabel: string) => configured?.find(section => section.key === key)?.label || defaultLabel;
+  const sectionLabel = (key: string, defaultLabel: string) =>
+    configured?.find((section) => section.key === key)?.label?.trim() || defaultLabel;
+
   const storeName = siteSettings.storeName?.trim() || "DEKOY";
   const location =
     siteSettings.storefrontContent?.location?.trim() ||
     siteSettings.invoiceConfig?.address?.trim() ||
     "";
+
+  const showHero =
+    heroSettings.isEnabled &&
+    (slides.length > 0 || Boolean(heroSettings.fallbackHeading?.trim()));
+
   const sectionRenderers: Record<string, ReactNode> = {
-    hero: heroSettings.isEnabled ? (
+    hero: showHero ? (
       <HeroCarousel
         key="hero"
         slides={slides}
@@ -62,12 +72,15 @@ export default async function HomePage() {
         location={location}
       />
     ) : null,
-    categories: categories.length ? (
+    categories: categories.length > 0 ? (
       <Reveal key="categories">
-        <CategoryRail categories={categories} />
+        <CategoryRail
+          title={sectionLabel("categories", "Shop by Category")}
+          categories={categories}
+        />
       </Reveal>
     ) : null,
-    new_arrivals: (
+    new_arrivals: newArrivals.length > 0 ? (
       <Reveal key="new_arrivals">
         <ProductRail
           id="new-arrivals"
@@ -77,13 +90,13 @@ export default async function HomePage() {
           products={newArrivals}
         />
       </Reveal>
-    ),
+    ) : null,
     editorial: editorial ? (
       <Reveal key="editorial">
         <FeaturedEditorial collection={editorial} products={products} />
       </Reveal>
     ) : null,
-    best_sellers: (
+    best_sellers: bestSellers.length > 0 ? (
       <Reveal key="best_sellers">
         <ProductRail
           id="best-sellers"
@@ -93,19 +106,18 @@ export default async function HomePage() {
           products={bestSellers}
         />
       </Reveal>
-    ),
-    seasonal_archive:
-      saleItems.length > 0 ? (
-        <Reveal key="seasonal_archive">
-          <ProductRail
-            id="seasonal-drop"
-            eyebrow="Selected Markdowns"
-            title={sectionLabel("seasonal_archive", "Seasonal Archive")}
-            href="/collections/sale"
-            products={saleItems}
-          />
-        </Reveal>
-      ) : null,
+    ) : null,
+    seasonal_archive: saleItems.length > 0 ? (
+      <Reveal key="seasonal_archive">
+        <ProductRail
+          id="seasonal-drop"
+          eyebrow="Selected Markdowns"
+          title={sectionLabel("seasonal_archive", "Seasonal Archive")}
+          href="/collections/sale"
+          products={saleItems}
+        />
+      </Reveal>
+    ) : null,
     brand_story: (
       <Reveal key="brand_story">
         <BrandStory

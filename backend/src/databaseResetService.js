@@ -148,24 +148,59 @@ function getDefaultHeroSettings() {
   };
 }
 
+function isProductionEnvironment(env = process.env) {
+  const candidates = [env.APP_ENV, env.NODE_ENV, env.VERCEL_ENV]
+    .filter(Boolean)
+    .map((v) => String(v).toLowerCase().trim());
+  return candidates.includes("production");
+}
+
 function getEnvironmentMeta(env = process.env, conn = mongoose.connection) {
-  const rawEnv = String(env.APP_ENV || env.NODE_ENV || "development").toLowerCase();
-  const environment =
-    rawEnv === "production" ? "production" : rawEnv === "staging" ? "staging" : "development";
+  const isProd = isProductionEnvironment(env);
+  const rawEnv = String(env.APP_ENV || env.VERCEL_ENV || env.NODE_ENV || "development").toLowerCase();
+  const environment = isProd
+    ? "production"
+    : rawEnv === "staging" || rawEnv === "preview"
+      ? "staging"
+      : "development";
   // Expose database identifier ONLY — never expose connection string, host, user, or password
-  const databaseName = String(conn?.name || "dekoy_store");
-  const productionResetEnabled = String(env.ALLOW_PRODUCTION_DB_RESET || "").toLowerCase() === "true";
-  const backupRequired = environment === "production";
+  const databaseName = String(conn?.name || "").trim();
+  const devResetEnabled = String(env.ALLOW_DEV_DB_RESET || "").toLowerCase() === "true";
+  const allowedDevDbs = String(env.RESET_ALLOWED_DB_NAMES || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const dbAllowlisted = Boolean(databaseName) && allowedDevDbs.includes(databaseName);
+  const backupRequired = true;
   const cloudinaryConfigured = Boolean(
     env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET
   );
   const cloudinaryFolder = String(env.CLOUDINARY_FOLDER || "dekoy").replace(/^\/+|\/+$/g, "");
 
+  let resetAllowedInEnvironment = false;
+  let disabledReason = "";
+
+  if (isProd) {
+    disabledReason = "Database reset is permanently disabled in production environments.";
+  } else if (!devResetEnabled) {
+    disabledReason =
+      "Database reset is disabled. Set ALLOW_DEV_DB_RESET=true on a local development server to enable.";
+  } else if (!databaseName) {
+    disabledReason = "Target database name could not be verified.";
+  } else if (!dbAllowlisted) {
+    disabledReason = `Target database "${databaseName}" is not in RESET_ALLOWED_DB_NAMES. Explicitly allowlist safe development database names only.`;
+  } else {
+    resetAllowedInEnvironment = true;
+  }
+
   return {
     environment,
-    databaseName,
-    productionResetEnabled,
-    resetAllowedInEnvironment: environment !== "production" || productionResetEnabled,
+    databaseName: databaseName || "unverified",
+    productionResetEnabled: false,
+    devResetEnabled,
+    dbAllowlisted,
+    resetAllowedInEnvironment,
+    disabledReason,
     backupRequired,
     cloudinaryConfigured,
     cloudinaryFolder,
@@ -397,11 +432,12 @@ async function executeDatabaseReset({
     throw Object.assign(new Error("Unauthorized admin request."), { status: 401 });
   }
 
-  // 2. Environment safety gate
+  // 2. Environment & target database allowlist safety gate
   if (!envMeta.resetAllowedInEnvironment) {
     throw Object.assign(
       new Error(
-        "Database reset is disabled in production. Set ALLOW_PRODUCTION_DB_RESET=true on the server to enable."
+        envMeta.disabledReason ||
+          "Database reset is disabled in this environment."
       ),
       { status: 403 }
     );
@@ -424,17 +460,7 @@ async function executeDatabaseReset({
     throw Object.assign(new Error("Current admin password is required."), { status: 400 });
   }
 
-  // 4. Production verified backup requirement
-  if (envMeta.backupRequired && !isBackupVerified(backupId, envMeta.databaseName)) {
-    throw Object.assign(
-      new Error(
-        "A verified, recent backup is required before resetting a production database. Create and download a backup first."
-      ),
-      { status: 400 }
-    );
-  }
-
-  // 5. Verify current admin password securely via bcrypt (never store/log/return password!)
+  // 4. Verify current admin password securely via bcrypt (never store/log/return password!)
   const adminDoc = await models.Admin.findById(admin.sub);
   if (!adminDoc || !adminDoc.isActive) {
     throw Object.assign(new Error("Admin account not found or inactive."), { status: 401 });
@@ -450,6 +476,16 @@ async function executeDatabaseReset({
       summary: "Rejected database reset attempt due to incorrect password",
     }).catch(() => {});
     throw Object.assign(new Error("Incorrect admin password."), { status: 401 });
+  }
+
+  // 5. Verified backup requirement
+  if (envMeta.backupRequired && !isBackupVerified(backupId, envMeta.databaseName)) {
+    throw Object.assign(
+      new Error(
+        "A verified, recent backup is required before resetting the database. Create and download a backup first."
+      ),
+      { status: 400 }
+    );
   }
 
   // 6. Idempotency check
@@ -681,6 +717,7 @@ module.exports = {
   getDefaultSiteSettings,
   getDefaultHeroSettings,
   getEnvironmentMeta,
+  isProductionEnvironment,
   isProtectedMediaAsset,
   computeBackupChecksum,
   verifyBackupIntegrity,

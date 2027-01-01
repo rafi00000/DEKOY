@@ -1,6 +1,6 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { cache } from "react";
-import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
+import { fetchBackendRead, getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import type {
   CategoryDTO,
   CollectionDTO,
@@ -27,7 +27,7 @@ async function fetchCatalogFromSource(): Promise<CatalogPayload> {
     const base = getBackendApiUrl();
     const responses = await Promise.all(
       ["/categories", "/collections", "/products", "/settings"].map(path =>
-        fetch(`${base}${path}`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } })
+        fetchBackendRead(`${base}${path}`, { next: { tags: [CATALOG_CACHE_TAG], revalidate: 60 } })
       )
     );
     if (responses.some(response => !response.ok)) throw new Error("Storefront catalog unavailable.");

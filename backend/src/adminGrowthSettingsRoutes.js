@@ -5,11 +5,12 @@ const bcrypt = require("bcryptjs");
 const mongoose = require("mongoose");
 const cloudinary = require("cloudinary").v2;
 const { z } = require("zod");
-const { Admin, AuditLog, Coupon, Review, SiteSettings } = require("./models");
+const { Admin, AuditLog, Coupon, Product, Review, SiteSettings } = require("./models");
 const {
   createDatabaseBackup,
   executeDatabaseReset,
   getResetOverview,
+  isProductionEnvironment,
 } = require("./databaseResetService");
 
 const resetRateMap = new Map();
@@ -179,6 +180,27 @@ router.patch(
       });
     }
     const { storefrontContent, ...patch } = parsed.data;
+
+    // Prevent deleting a size guide key still assigned to non-deleted products
+    if (Array.isArray(patch.sizeGuides)) {
+      const existingSettings = await readStoreSettings();
+      const prevKeys = new Set((existingSettings.sizeGuides || []).map((g) => g.key));
+      const nextKeys = new Set(patch.sizeGuides.map((g) => g.key));
+      const removedKeys = [...prevKeys].filter((k) => !nextKeys.has(k));
+      if (removedKeys.length > 0) {
+        const inUse = await Product.findOne({
+          deletedAt: null,
+          sizeGuideKey: { $in: removedKeys },
+        })
+          .select("name sizeGuideKey")
+          .lean();
+        if (inUse) {
+          return res.status(400).json({
+            message: `Cannot remove size guide "${inUse.sizeGuideKey}" because "${inUse.name}" still references it. Reassign affected products first.`,
+          });
+        }
+      }
+    }
     const unsetFields = {};
     for (const [key, value] of Object.entries(storefrontContent ?? {})) {
       if (key === "pages") {
@@ -249,24 +271,55 @@ router.patch("/reviews/:id", route(async (req, res) => {
 // ---------- Audit Logs & Admin Password ----------
 router.get(
   "/audit-logs",
-  route(async (_req, res) => {
-    const list = await AuditLog.find({}).sort({ createdAt: -1 }).limit(80).lean();
+  route(async (req, res) => {
+    const page = Math.max(1, Math.min(500, Math.floor(Number(req.query.page) || 1)));
+    const limit = Math.max(10, Math.min(100, Math.floor(Number(req.query.limit) || 50)));
+    const entityType = String(req.query.entityType || "").trim();
+    const filter = entityType && /^[a-z0-9_-]{1,40}$/i.test(entityType) ? { entityType } : {};
+
+    const [list, total] = await Promise.all([
+      AuditLog.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      AuditLog.countDocuments(filter),
+    ]);
     res.setHeader("Cache-Control", "no-store");
-    res.json(list.map((l) => ({ ...l, id: l._id.toString() })));
+    res.json({
+      logs: list.map((l) => ({ ...l, id: l._id.toString() })),
+      total,
+      page,
+      limit,
+    });
   })
 );
 
 router.post(
   "/change-password",
   route(async (req, res) => {
+    if (!allowResetAttempt(`pw-change:${req.admin?.sub || req.ip}`, 5, 15 * 60 * 1000)) {
+      return res.status(429).json({
+        message: "Too many password change attempts. Please wait 15 minutes.",
+      });
+    }
     const parsed = z
       .object({
-        currentPassword: z.string().min(6),
-        newPassword: z.string().min(8),
+        currentPassword: z.string().min(6).max(128),
+        newPassword: z
+          .string()
+          .min(8, "New password must be at least 8 characters.")
+          .refine((pw) => pw.trim().length >= 8, "Password cannot be whitespace.")
+          .refine((pw) => Buffer.byteLength(pw, "utf8") <= 72, "Password must be at most 72 bytes."),
       })
       .safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ message: "New password must be at least 8 characters." });
+      return res.status(400).json({
+        message: parsed.error.issues[0]?.message || "New password must be at least 8 characters.",
+      });
+    }
+    if (parsed.data.currentPassword === parsed.data.newPassword) {
+      return res.status(400).json({ message: "New password must be different from current password." });
     }
     const admin = await Admin.findById(req.admin?.sub);
     if (!admin) return res.status(404).json({ message: "Admin not found" });
@@ -274,6 +327,7 @@ router.post(
     if (!ok) return res.status(401).json({ message: "Current password is incorrect." });
 
     admin.passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    admin.sessionVersion = (admin.sessionVersion || 0) + 1;
     await admin.save();
 
     await AuditLog.create({
@@ -281,10 +335,11 @@ router.post(
       entityId: admin._id.toString(),
       action: "change_password",
       actorEmail: admin.email,
-      summary: "Admin changed password",
+      summary: "Admin changed password and revoked previous sessions",
     }).catch(() => {});
 
-    res.json({ ok: true });
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, sessionRevoked: true });
   })
 );
 
@@ -301,6 +356,11 @@ router.get(
 router.post(
   "/system/database/backup",
   route(async (req, res) => {
+    if (isProductionEnvironment()) {
+      return res.status(403).json({
+        message: "Database reset backup endpoint is disabled in production. Use MongoDB Atlas snapshots.",
+      });
+    }
     const backup = await createDatabaseBackup({ admin: req.admin });
     res.setHeader("Cache-Control", "no-store");
     res.status(201).json(backup);
@@ -310,6 +370,11 @@ router.post(
 router.post(
   "/system/database/reset",
   route(async (req, res) => {
+    if (isProductionEnvironment()) {
+      return res.status(403).json({
+        message: "Database reset is permanently disabled in production environments.",
+      });
+    }
     // CSRF custom-header defense in addition to Bearer token + BFF session check
     if (String(req.headers["x-requested-with"] || "") !== "DEKOY-Admin") {
       return res.status(403).json({ message: "Missing required security confirmation header." });

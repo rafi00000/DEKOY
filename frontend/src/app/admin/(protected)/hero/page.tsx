@@ -19,7 +19,7 @@ export default async function AdminHeroPage() {
       <EmptyState
         icon={<Database className="size-6" />}
         title="Backend API or MongoDB not configured"
-        description="Start your DEKOY backend server (NEXT_PUBLIC_API_URL=http://localhost:5050) and sign in to manage hero slides, drafts, and auto-slide settings."
+        description="Configure NEXT_PUBLIC_API_URL and sign in to manage hero slides, drafts, and auto-slide settings."
       />
     );
   }

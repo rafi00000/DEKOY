@@ -26,6 +26,7 @@ export async function proxyAdminRequest(
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 
   const data = await res.json().catch(() => ({}));

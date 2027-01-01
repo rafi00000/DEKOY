@@ -1,4 +1,5 @@
 import { Database } from "lucide-react";
+import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import { AdminProductsManager } from "@/components/admin/AdminProductsManager";
@@ -29,7 +30,7 @@ export default async function AdminProductsPage() {
   let categories: CategoryDTO[] = [];
   let collections: CollectionDTO[] = [];
   let sizeGuides: SizeGuideDTO[] = [];
-  let failed = false;
+  let errorDetail = "";
 
   try {
     const base = getBackendApiUrl();
@@ -40,8 +41,12 @@ export default async function AdminProductsPage() {
       fetch(`${base}/admin/collections`, { headers, cache: "no-store" }),
       fetch(`${base}/admin/settings`, { headers, cache: "no-store" }),
     ]);
-    if (!pRes.ok || !cRes.ok) failed = true;
-    else {
+    if (pRes.status === 401 || cRes.status === 401 || pRes.status === 403 || cRes.status === 403) {
+      redirect("/admin/login?reason=session-expired");
+    }
+    if (!pRes.ok || !cRes.ok) {
+      errorDetail = `Backend responded with HTTP ${!pRes.ok ? pRes.status : cRes.status}.`;
+    } else {
       products = await pRes.json();
       categories = await cRes.json();
       collections = colRes.ok ? await colRes.json() : [];
@@ -50,16 +55,25 @@ export default async function AdminProductsPage() {
         sizeGuides = settings.sizeGuides ?? [];
       }
     }
-  } catch {
-    failed = true;
+  } catch (err) {
+    if (
+      err &&
+      typeof err === "object" &&
+      "digest" in err &&
+      typeof (err as { digest?: unknown }).digest === "string" &&
+      (err as { digest: string }).digest.startsWith("NEXT_REDIRECT")
+    ) {
+      throw err;
+    }
+    errorDetail = "Verify the backend server is running and connected to MongoDB.";
   }
 
-  if (failed) {
+  if (errorDetail) {
     return (
       <EmptyState
         icon={<Database className="size-6" />}
-        title="Could not reach DEKOY backend"
-        description="Verify the backend server is running and connected to MongoDB."
+        title="Could not load products from DEKOY backend"
+        description={errorDetail}
       />
     );
   }

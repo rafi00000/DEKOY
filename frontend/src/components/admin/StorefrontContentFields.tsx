@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { CompactImageUploader } from "@/components/admin/CompactImageUploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -274,25 +275,53 @@ function LinkFields({
   limit: number;
 }) {
   const list = Array.isArray(links) ? links : null;
+
+  const move = (idx: number, dir: -1 | 1) => {
+    if (!list) return;
+    const target = idx + dir;
+    if (target < 0 || target >= list.length) return;
+    const next = [...list];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item);
+    change(next);
+  };
+
   return (
     <fieldset className="space-y-2 border-t border-line pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <legend className="text-sm font-semibold text-charcoal">{label}</legend>
-        {list && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => change(null)}
-            className="text-xs text-ink-muted"
-          >
-            Reset to defaults
-          </Button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {list === null ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => change([])}
+              className="text-xs text-ink-muted"
+            >
+              Use empty list
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => change(null)}
+              className="text-xs text-ink-muted"
+            >
+              Reset to defaults
+            </Button>
+          )}
+        </div>
       </div>
-      {!list && (
+      {list === null && (
         <p className="text-xs text-ink-muted">
-          Default storefront links are active until you add custom links.
+          Default storefront links are active until you add custom links or set an empty list.
+        </p>
+      )}
+      {list !== null && list.length === 0 && (
+        <p className="text-xs text-ink-muted">
+          Intentionally empty — no custom links will be rendered here.
         </p>
       )}
       {list?.map((link, index) => (
@@ -325,13 +354,36 @@ function LinkFields({
               )
             }
           />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => change(list.filter((_, i) => i !== index))}
-          >
-            Remove
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={index === 0}
+              aria-label={`Move ${link.label || `link ${index + 1}`} up`}
+              onClick={() => move(index, -1)}
+            >
+              <ArrowUp className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={index === list.length - 1}
+              aria-label={`Move ${link.label || `link ${index + 1}`} down`}
+              onClick={() => move(index, 1)}
+            >
+              <ArrowDown className="size-3.5" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => change(list.filter((_, i) => i !== index))}
+            >
+              Remove
+            </Button>
+          </div>
         </div>
       ))}
       <Button

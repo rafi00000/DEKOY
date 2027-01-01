@@ -4,6 +4,11 @@ import { notFound } from "next/navigation";
 import { CatalogExplorer } from "@/components/product/CatalogExplorer";
 import { ProductSkeletonGrid } from "@/components/product/ProductCardSkeleton";
 import {
+  selectBestSellers,
+  selectNewArrivals,
+  selectSeasonalArchive,
+} from "@/lib/catalogSelections";
+import {
   getCategories,
   getCollections,
   getProducts,
@@ -49,14 +54,13 @@ export default async function CollectionSlugPage({
 
   const scopedProducts = cat
     ? allProducts.filter((p) => p.categorySlug === cat.slug)
-    : allProducts.filter(
-        (p) =>
-          p.collectionSlugs.includes(slug) ||
-          (slug === "new-arrivals" && p.isNewArrival) ||
-          (slug === "best-sellers" && p.isBestSeller) ||
-          (slug === "sale" &&
-            Boolean(p.compareAtPriceMinor && p.compareAtPriceMinor > p.priceMinor))
-      );
+    : slug === "new-arrivals"
+      ? selectNewArrivals(allProducts)
+      : slug === "best-sellers"
+        ? selectBestSellers(allProducts)
+        : slug === "sale"
+          ? selectSeasonalArchive(allProducts)
+          : allProducts.filter((p) => p.collectionSlugs.includes(slug));
 
   const eyebrow = col?.eyebrow || (cat ? "Category" : "Collection");
   const title = col?.name || cat?.name || slug;

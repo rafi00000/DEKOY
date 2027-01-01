@@ -87,7 +87,7 @@ export function HeroCarousel({
 
   useEffect(() => {
     if (!autoplayActive) return;
-    const interval = Math.min(12000, Math.max(7000, settings.autoplayIntervalMs || 8000));
+    const interval = Math.min(12000, Math.max(4000, settings.autoplayIntervalMs || 8000));
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         setIndex((i) => (i + 1) % count);
@@ -96,7 +96,12 @@ export function HeroCarousel({
     return () => clearInterval(timer);
   }, [autoplayActive, settings.autoplayIntervalMs, count]);
 
-  if (!settings.isEnabled || count === 0) {
+  if (!settings.isEnabled) {
+    return null;
+  }
+
+  if (count === 0) {
+    if (!settings.fallbackHeading?.trim()) return null;
     return (
       <HeroFallback
         settings={settings}

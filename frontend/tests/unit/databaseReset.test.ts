@@ -275,15 +275,24 @@ async function buildIsolatedTestHarness(overrides: {
     dropDatabaseSpy,
     passwordPlain,
     admin: { sub: adminId, email: "admin@dekoybd.com", role: "owner" },
-    devEnv: { APP_ENV: "development", CLOUDINARY_FOLDER: "dekoy" },
-    prodEnvDisabled: { APP_ENV: "production", ALLOW_PRODUCTION_DB_RESET: "false" },
-    prodEnvEnabled: {
-      APP_ENV: "production",
-      ALLOW_PRODUCTION_DB_RESET: "true",
+    devEnv: {
+      APP_ENV: "development",
+      ALLOW_DEV_DB_RESET: "true",
+      RESET_ALLOWED_DB_NAMES: "dekoy_isolated_test_db",
       CLOUDINARY_CLOUD_NAME: "dekoy-cloud",
       CLOUDINARY_API_KEY: "test-key",
       CLOUDINARY_API_SECRET: "test-secret",
       CLOUDINARY_FOLDER: "dekoy",
+    },
+    devEnvDisabled: { APP_ENV: "development" },
+    prodEnvDisabled: { APP_ENV: "production", ALLOW_DEV_DB_RESET: "true", RESET_ALLOWED_DB_NAMES: "dekoy_isolated_test_db" },
+    prodEnvOverrideAttempt: {
+      APP_ENV: "production",
+      NODE_ENV: "production",
+      VERCEL_ENV: "production",
+      ALLOW_PRODUCTION_DB_RESET: "true",
+      ALLOW_DEV_DB_RESET: "true",
+      RESET_ALLOWED_DB_NAMES: "dekoy_isolated_test_db",
     },
   };
 }
@@ -354,10 +363,10 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
     expect(await h.models.Order.countDocuments({})).toBe(2);
   });
 
-  it("enforces production opt-in and verified backup before allowing production reset", async () => {
+  it("permanently rejects production reset, unallowlisted DB names (including 'test'), and missing dev opt-in", async () => {
     const h = await buildIsolatedTestHarness();
 
-    // Production reset disabled by default
+    // 1. Production reset is ALWAYS rejected — even if legacy or dev flags are set
     await expect(
       executeDatabaseReset({
         admin: h.admin,
@@ -370,7 +379,45 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       })
     ).rejects.toMatchObject({ status: 403 });
 
-    // Production enabled, but no verified backup supplied
+    await expect(
+      executeDatabaseReset({
+        admin: h.admin,
+        confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
+        password: h.passwordPlain,
+        acknowledged: true,
+        models: h.models,
+        env: h.prodEnvOverrideAttempt,
+        conn: h.conn,
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    // 2. Development without explicit ALLOW_DEV_DB_RESET=true is rejected
+    await expect(
+      executeDatabaseReset({
+        admin: h.admin,
+        confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
+        password: h.passwordPlain,
+        acknowledged: true,
+        models: h.models,
+        env: h.devEnvDisabled,
+        conn: h.conn,
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    // 3. A database named "test" is NOT assumed safe and is rejected unless allowlisted
+    await expect(
+      executeDatabaseReset({
+        admin: h.admin,
+        confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
+        password: h.passwordPlain,
+        acknowledged: true,
+        models: h.models,
+        env: h.devEnv,
+        conn: { name: "test", db: { dropDatabase: h.dropDatabaseSpy } },
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    // 4. Verified backup is required even in allowlisted development DB
     await expect(
       executeDatabaseReset({
         admin: h.admin,
@@ -379,35 +426,17 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
         acknowledged: true,
         backupId: "",
         models: h.models,
-        env: h.prodEnvEnabled,
+        env: h.devEnv,
         conn: h.conn,
       })
     ).rejects.toMatchObject({ status: 400 });
 
-    // Create verified backup, then production reset succeeds
-    const backup = await createDatabaseBackup({
-      admin: h.admin,
-      models: h.models,
-      env: h.prodEnvEnabled,
-      conn: h.conn,
-    });
-    expect(verifyBackupIntegrity(backup).valid).toBe(true);
-
-    const res = await executeDatabaseReset({
-      admin: h.admin,
-      confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
-      password: h.passwordPlain,
-      acknowledged: true,
-      backupId: backup.backupId,
-      models: h.models,
-      env: h.prodEnvEnabled,
-      conn: h.conn,
-    });
-    expect(res.ok).toBe(true);
-    expect(res.environment).toBe("production");
+    // Verify zero records were deleted by any rejected attempt
+    expect(await h.models.Product.countDocuments({})).toBe(2);
+    expect(await h.models.Order.countDocuments({})).toBe(2);
   });
 
-  it("executes a full clean reset, preserves admins/audit logs/indexes, avoids dropDatabase, and supports fresh post-reset creation", async () => {
+  it("executes a full clean reset in an explicitly allowlisted dev DB, preserves admins/audit logs/indexes, and avoids dropDatabase", async () => {
     const h = await buildIsolatedTestHarness();
 
     const preOverview = await getResetOverview({
@@ -418,12 +447,21 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
     expect(preOverview.totalRecords).toBe(16);
     expect(preOverview.databaseName).toBe("dekoy_isolated_test_db");
 
+    const backup = await createDatabaseBackup({
+      admin: h.admin,
+      models: h.models,
+      env: h.devEnv,
+      conn: h.conn,
+    });
+    expect(verifyBackupIntegrity(backup).valid).toBe(true);
+
     const idempotencyKey = "idem-fresh-start-001";
     const result = await executeDatabaseReset({
       admin: h.admin,
       confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
       password: h.passwordPlain,
       acknowledged: true,
+      backupId: backup.backupId,
       idempotencyKey,
       models: h.models,
       env: h.devEnv,
@@ -466,6 +504,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
       password: h.passwordPlain,
       acknowledged: true,
+      backupId: backup.backupId,
       idempotencyKey,
       models: h.models,
       env: h.devEnv,
@@ -486,6 +525,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
       password: h.passwordPlain,
       acknowledged: true,
+      backupId: backup.backupId,
       idempotencyKey: "idem-fresh-start-002",
       models: h.models,
       env: h.devEnv,
@@ -514,12 +554,20 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       },
     });
 
+    const backup = await createDatabaseBackup({
+      admin: h.admin,
+      models: h.models,
+      env: h.devEnv,
+      conn: h.conn,
+    });
+
     // Kick off first reset (pauses deterministically mid-deletion)
     const firstResetPromise = executeDatabaseReset({
       admin: h.admin,
       confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
       password: h.passwordPlain,
       acknowledged: true,
+      backupId: backup.backupId,
       idempotencyKey: "idem-concurrent-1",
       models: h.models,
       env: h.devEnv,
@@ -537,6 +585,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
           confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
           password: h.passwordPlain,
           acknowledged: true,
+          backupId: backup.backupId,
           idempotencyKey: "idem-concurrent-2",
           models: h.models,
           env: h.devEnv,
@@ -555,6 +604,12 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
 
   it("handles partial failure safely without falsely reporting success and releases locks", async () => {
     const h = await buildIsolatedTestHarness({ failCollection: "orders" });
+    const backup = await createDatabaseBackup({
+      admin: h.admin,
+      models: h.models,
+      env: h.devEnv,
+      conn: h.conn,
+    });
 
     await expect(
       executeDatabaseReset({
@@ -562,6 +617,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
         confirmationPhrase: REQUIRED_CONFIRMATION_PHRASE,
         password: h.passwordPlain,
         acknowledged: true,
+        backupId: backup.backupId,
         idempotencyKey: "idem-partial-fail-1",
         models: h.models,
         env: h.devEnv,
@@ -635,7 +691,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
     const backup = await createDatabaseBackup({
       admin: h.admin,
       models: h.models,
-      env: h.prodEnvEnabled,
+      env: h.devEnv,
       conn: h.conn,
     });
 
@@ -660,7 +716,7 @@ describe("DEKOY Secure Database Reset & Fresh Start (Isolated Test Store)", () =
       deleteUnusedMedia: true,
       backupId: backup.backupId,
       models: h.models,
-      env: h.prodEnvEnabled,
+      env: h.devEnv,
       conn: h.conn,
       cloudinaryClient: mockCloudinary,
     });

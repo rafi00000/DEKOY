@@ -47,6 +47,7 @@ interface ResetOverviewPayload {
   databaseName: string;
   productionResetEnabled: boolean;
   resetAllowedInEnvironment: boolean;
+  disabledReason?: string;
   backupRequired: boolean;
   cloudinaryConfigured: boolean;
   resetInProgress: boolean;
@@ -244,17 +245,29 @@ export function AdminDangerZone() {
                 {info.collections.length} collections
               </p>
             )}
+            {info && !info.resetAllowedInEnvironment && (
+              <p className="pt-1 text-xs font-medium text-destructive">
+                {info.disabledReason || "Database reset is disabled in this environment."}
+              </p>
+            )}
           </div>
 
-          <button
-            type="button"
-            disabled={loadingInfo}
-            onClick={openModal}
-            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border-2 border-destructive bg-surface px-5 text-xs font-semibold text-destructive transition-colors duration-[180ms] hover:bg-destructive hover:text-white disabled:opacity-50"
-          >
-            <Trash2 className="size-3.5" />
-            Reset Database
-          </button>
+          {info?.resetAllowedInEnvironment ? (
+            <button
+              type="button"
+              disabled={loadingInfo}
+              onClick={openModal}
+              className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border-2 border-destructive bg-surface px-5 text-xs font-semibold text-destructive transition-colors duration-[180ms] hover:bg-destructive hover:text-white disabled:opacity-50"
+            >
+              <Trash2 className="size-3.5" />
+              Reset Database
+            </button>
+          ) : (
+            <span className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-xs font-semibold text-ink-muted">
+              <Lock className="size-3.5" />
+              Disabled
+            </span>
+          )}
         </div>
       </section>
 

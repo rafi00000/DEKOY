@@ -19,6 +19,8 @@ export function ProductRail({
 }) {
   if (products.length === 0) return null;
 
+  const useCarousel = products.length > 4;
+
   return (
     <Rail
       id={id}
@@ -27,9 +29,10 @@ export function ProductRail({
       subtitle={subtitle}
       href={href}
       itemCount={products.length}
+      layout={useCarousel ? "carousel" : "grid"}
     >
       {products.map((product) => (
-        <li key={product.id} className={RAIL_ITEM_CLASS}>
+        <li key={product.id} className={useCarousel ? RAIL_ITEM_CLASS : undefined}>
           <ProductCard product={product} />
         </li>
       ))}

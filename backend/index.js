@@ -80,12 +80,18 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || "")
 const isDev = process.env.NODE_ENV !== "production";
 const localOriginRe = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
 
+if (!isDev && allowedOrigins.length === 0) {
+  console.warn("[DEKOY] ALLOWED_ORIGINS is not set in production; browser cross-origin requests will be rejected.");
+}
+
 app.use(
   cors({
     origin(origin, cb) {
-      if (!origin || allowedOrigins.length === 0) return cb(null, true);
+      if (!origin) return cb(null, true);
       const clean = origin.replace(/\/$/, "");
-      if (isDev && localOriginRe.test(clean)) return cb(null, true);
+      if (isDev && (allowedOrigins.length === 0 || localOriginRe.test(clean))) {
+        return cb(null, true);
+      }
       if (allowedOrigins.includes(clean)) return cb(null, true);
       cb(new Error("Not allowed by CORS"));
     },
@@ -238,17 +244,35 @@ const slideSchema = z
     { message: "End date must be after start date", path: ["endsAt"] }
   );
 
-// ---------- Health ----------
-app.get(
-  "/health",
-  route(async (_req, res) => {
-    if (!isDbConfigured()) {
-      return res.json({ status: "ok", db: "not_configured" });
-    }
+// ---------- Health & Readiness ----------
+const handleHealth = route(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isDbConfigured()) {
+    return res.json({ status: "ok", db: "not_configured" });
+  }
+  await connectToDb();
+  res.json({ status: "ok", db: "connected" });
+});
+
+const handleReady = route(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!isDbConfigured()) {
+    return res.status(503).json({ status: "not_ready", db: "not_configured" });
+  }
+  const started = Date.now();
+  try {
     await connectToDb();
-    res.json({ status: "ok", db: "connected" });
-  })
-);
+    await mongoose.connection.db.admin().ping();
+    res.json({ status: "ready", db: "connected", latencyMs: Date.now() - started });
+  } catch {
+    res.status(503).json({ status: "not_ready", db: "unavailable" });
+  }
+});
+
+app.get("/health", handleHealth);
+app.get("/api/health", handleHealth);
+app.get("/ready", handleReady);
+app.get("/api/ready", handleReady);
 
 // ---------- Public Hero ----------
 app.get(
@@ -282,18 +306,24 @@ app.get(
 );
 
 // ---------- Public Catalog (Never expose cost prices or internal warehouse thresholds) ----------
-function toPublicProduct(p) {
+function toPublicProduct(p, qualifyingUnitsSold = 0) {
   const {
     costPriceMinor: _ignoredCost,
     lowStockThreshold: _ignoredThreshold,
     variants = [],
+    images = [],
     ...rest
   } = p;
   void _ignoredCost;
   void _ignoredThreshold;
+  const sortedImages = [...images].sort(
+    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+  );
   return {
     ...rest,
     id: p._id.toString(),
+    qualifyingUnitsSold: Math.max(0, Number(qualifyingUnitsSold) || 0),
+    images: sortedImages,
     variants: variants.map((v) => {
       const {
         costPriceMinor: _vCost,
@@ -307,15 +337,52 @@ function toPublicProduct(p) {
   };
 }
 
+/**
+ * Aggregates actual qualifying delivered sales quantities per productId.
+ * Strictly excludes cancelled, returned, pending, failed-delivery, and RTO orders.
+ */
+async function getQualifyingSalesByProduct() {
+  const rows = await Order.aggregate([
+    { $match: { status: { $in: ["delivered", "partially_returned"] } } },
+    { $unwind: "$items" },
+    {
+      $project: {
+        productId: "$items.productId",
+        netQty: {
+          $max: [
+            0,
+            {
+              $subtract: [
+                { $ifNull: ["$items.quantity", 0] },
+                { $ifNull: ["$items.returnedQty", 0] },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    { $match: { netQty: { $gt: 0 } } },
+    { $group: { _id: "$productId", unitsSold: { $sum: "$netQty" } } },
+  ]);
+  const map = new Map();
+  for (const r of rows) {
+    if (r._id) map.set(String(r._id), r.unitsSold || 0);
+  }
+  return map;
+}
+
 app.get(
   "/products",
   requireDb,
   route(async (_req, res) => {
-    const list = await Product.find({ status: "active", deletedAt: null })
-      .sort({ sortOrder: 1, createdAt: -1 })
-      .lean();
+    const [list, salesMap] = await Promise.all([
+      Product.find({ status: "active", deletedAt: null })
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .lean(),
+      getQualifyingSalesByProduct(),
+    ]);
     res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=120");
-    res.json(list.map(toPublicProduct));
+    res.json(list.map((p) => toPublicProduct(p, salesMap.get(p._id.toString()) || 0)));
   })
 );
 

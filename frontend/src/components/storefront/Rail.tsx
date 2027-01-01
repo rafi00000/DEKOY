@@ -22,6 +22,7 @@ export function Rail({
   href,
   linkLabel = "View all",
   itemCount,
+  layout = "carousel",
   children,
 }: {
   id?: string;
@@ -31,23 +32,29 @@ export function Rail({
   href?: string;
   linkLabel?: string;
   itemCount: number;
+  /** Adaptive layout: compact grid avoids dead scroll tracks & whitespace when <= 4 items */
+  layout?: "carousel" | "grid" | "category-grid";
   children: ReactNode;
 }) {
   const track = useRef<HTMLUListElement>(null);
-  const [edges, setEdges] = useState({ start: true, end: false });
+  const [edges, setEdges] = useState({ start: true, end: true, canScroll: false });
 
   const measure = useCallback(() => {
     const el = track.current;
     if (!el) return;
+    const canScroll = el.scrollWidth > el.clientWidth + 4;
     const pos = Math.abs(el.scrollLeft);
     const start = pos < 4;
     const end = pos + el.clientWidth >= el.scrollWidth - 4;
     setEdges((prev) =>
-      prev.start === start && prev.end === end ? prev : { start, end }
+      prev.start === start && prev.end === end && prev.canScroll === canScroll
+        ? prev
+        : { start, end, canScroll }
     );
   }, []);
 
   useEffect(() => {
+    if (layout !== "carousel") return;
     measure();
     const el = track.current;
     if (!el) return;
@@ -57,13 +64,28 @@ export function Rail({
       el.removeEventListener("scroll", measure);
       window.removeEventListener("resize", measure);
     };
-  }, [measure, itemCount]);
+  }, [measure, itemCount, layout]);
 
   const page = (dir: 1 | -1) => {
     const el = track.current;
     if (!el) return;
     el.scrollBy({ left: el.clientWidth * 0.85 * dir, behavior: "smooth" });
   };
+
+  const gridClass =
+    layout === "category-grid"
+      ? itemCount === 1
+        ? "grid grid-cols-1 max-w-sm gap-4"
+        : itemCount === 2
+          ? "grid grid-cols-2 max-w-3xl gap-3.5 sm:gap-5"
+          : "grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-5"
+      : itemCount === 1
+        ? "grid grid-cols-1 max-w-[300px] gap-4"
+        : itemCount === 2
+          ? "grid grid-cols-2 max-w-2xl gap-3.5 sm:gap-5"
+          : itemCount === 3
+            ? "grid grid-cols-2 sm:grid-cols-3 max-w-5xl gap-3.5 sm:gap-5"
+            : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5";
 
   return (
     <section id={id} className="section-y scroll-mt-20">
@@ -83,39 +105,47 @@ export function Rail({
                   <ArrowRight className="size-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                 </Link>
               )}
-              <div className="hidden items-center gap-2 md:flex">
-                <button
-                  type="button"
-                  aria-label="Scroll left"
-                  onClick={() => page(-1)}
-                  disabled={edges.start}
-                  className={arrowBtn}
-                >
-                  <ChevronLeft className="size-5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Scroll right"
-                  onClick={() => page(1)}
-                  disabled={edges.end}
-                  className={arrowBtn}
-                >
-                  <ChevronRight className="size-5" />
-                </button>
-              </div>
+              {layout === "carousel" && edges.canScroll && (
+                <div className="hidden items-center gap-2 md:flex">
+                  <button
+                    type="button"
+                    aria-label="Scroll left"
+                    onClick={() => page(-1)}
+                    disabled={edges.start}
+                    className={arrowBtn}
+                  >
+                    <ChevronLeft className="size-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Scroll right"
+                    onClick={() => page(1)}
+                    disabled={edges.end}
+                    className={arrowBtn}
+                  >
+                    <ChevronRight className="size-5" />
+                  </button>
+                </div>
+              )}
             </div>
           }
         />
       </div>
 
-      <div className="page-container !pe-0 sm:!pe-6 lg:!pe-10">
-        <ul
-          ref={track}
-          className="rail-hidden flex snap-x snap-mandatory gap-3 overflow-x-auto pe-4 sm:gap-5 sm:pe-0"
-        >
-          {children}
-        </ul>
-      </div>
+      {layout === "carousel" ? (
+        <div className="page-container !pe-0 sm:!pe-6 lg:!pe-10">
+          <ul
+            ref={track}
+            className="rail-hidden flex snap-x snap-mandatory gap-3 overflow-x-auto pe-4 sm:gap-5 sm:pe-0"
+          >
+            {children}
+          </ul>
+        </div>
+      ) : (
+        <div className="page-container">
+          <ul className={gridClass}>{children}</ul>
+        </div>
+      )}
     </section>
   );
 }

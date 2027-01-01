@@ -1,5 +1,5 @@
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
+import { fetchBackendRead, getBackendApiUrl, isBackendApiConfigured } from "@/lib/backendApi";
 import type { HeroSlideDocument } from "@/models/HeroSlide";
 import type { HeroSettingsDTO, HeroSlideDTO } from "@/types/storefront";
 
@@ -97,7 +97,7 @@ export function computeNextHeroRevalidateSeconds(
 
 async function fetchHeroFromSource(): Promise<RawHeroPayload> {
   if (isBackendApiConfigured()) {
-    const res = await fetch(`${getBackendApiUrl()}/hero`, {
+    const res = await fetchBackendRead(`${getBackendApiUrl()}/hero`, {
       next: { tags: [HERO_CACHE_TAG], revalidate: 60 },
     });
     if (res.ok) {

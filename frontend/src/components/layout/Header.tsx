@@ -65,11 +65,11 @@ export function Header({
   storeName = "DEKOY",
 }: {
   categories: CategoryDTO[];
-  navigation?: StorefrontLink[];
+  navigation?: StorefrontLink[] | null;
   facebookUrl?: string;
   storeName?: string;
 }) {
-  const hasCustomNavigation = Array.isArray(navigation) && navigation.length > 0;
+  const hasCustomNavigation = Array.isArray(navigation);
   const navLinks = hasCustomNavigation ? navigation : NAV_LINKS;
   const pathname = usePathname();
   const router = useRouter();

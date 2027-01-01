@@ -818,8 +818,8 @@ const CustomerSchema = new Schema(
   {
     customerCode: { type: String, required: true, unique: true, trim: true },
     fullName: { type: String, required: true, trim: true, maxlength: 100 },
-    email: { type: String, lowercase: true, trim: true, sparse: true },
-    phone: { type: String, trim: true, sparse: true },
+    email: { type: String, lowercase: true, trim: true },
+    phone: { type: String, trim: true },
     passwordHash: { type: String, required: true },
     emailVerified: { type: Boolean, default: false },
     emailVerifiedAt: { type: Date, default: null },

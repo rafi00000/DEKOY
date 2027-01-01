@@ -4,20 +4,29 @@ import { ArrowUpRight } from "lucide-react";
 import { CATEGORY_RAIL_ITEM_CLASS, Rail } from "@/components/storefront/Rail";
 import type { CategoryDTO } from "@/types/storefront";
 
-export function CategoryRail({ categories }: { categories: CategoryDTO[] }) {
+export function CategoryRail({
+  title = "Shop by Category",
+  categories,
+}: {
+  title?: string;
+  categories: CategoryDTO[];
+}) {
   if (categories.length === 0) return null;
+
+  const useCarousel = categories.length > 3;
 
   return (
     <Rail
       id="categories"
       eyebrow="The Range"
-      title="Shop by Category"
+      title={title}
       href="/collections"
       linkLabel="All collections"
       itemCount={categories.length}
+      layout={useCarousel ? "carousel" : "category-grid"}
     >
       {categories.map((cat) => (
-        <li key={cat.id} className={CATEGORY_RAIL_ITEM_CLASS}>
+        <li key={cat.id} className={useCarousel ? CATEGORY_RAIL_ITEM_CLASS : undefined}>
           <Link
             href={`/collections/${cat.slug}`}
             className="group relative isolate block aspect-[3/4] overflow-hidden rounded-[16px] bg-forest"

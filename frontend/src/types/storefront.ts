@@ -131,6 +131,7 @@ export interface ProductDTO {
   isNewArrival: boolean;
   isBestSeller: boolean;
   isFeatured: boolean;
+  qualifyingUnitsSold?: number;
   createdAt?: string;
   updatedAt?: string;
 }
